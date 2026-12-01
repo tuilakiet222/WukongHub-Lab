@@ -1,7 +1,7 @@
 --!strict
 --[[
     TÊN FILE: WukongHub_Client.lua
-    PHIÊN BẢN: Mobile Landscape UI + Fix Fruit (Dragon) M1 + Single-Stat Allocator
+    PHIÊN BẢN: Mobile Landscape + Auto Quest theo Level + Fix Fruit (Dragon) M1 + Single-Stat
     KEY MẶC ĐỊNH: WUKONG-2026-KL
 ]]
 
@@ -12,24 +12,20 @@ local UserInputService = game:GetService("UserInputService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local VirtualUser: any = nil
-pcall(function()
-    VirtualUser = game:GetService("VirtualUser")
-end)
+pcall(function() VirtualUser = game:GetService("VirtualUser") end)
 
 local VirtualInputManager: any = nil
-pcall(function()
-    VirtualInputManager = game:GetService("VirtualInputManager")
-end)
+pcall(function() VirtualInputManager = game:GetService("VirtualInputManager") end)
 
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
 -- ============================================================================
--- 1. CẤU HÌNH & DỮ LIỆU NHIỆM VỤ KING LEGACY
+-- 1. CẤU HÌNH & BẢNG NHIỆM VỤ THEO CẤP ĐỘ (KING LEGACY FULL PROGRESSION)
 -- ============================================================================
 local HubConfig = {
     ValidKey = "WUKONG-2026-KL",
-    TweenSpeed = 200,
+    TweenSpeed = 210,
     FarmOffset = CFrame.new(0, 6.5, 1.5),
     SeaBeastOffset = CFrame.new(0, 22, 12),
     SkillKeys = { "Z", "X", "C", "V", "B" },
@@ -37,22 +33,48 @@ local HubConfig = {
     WeaponModes = { "Đang cầm", "Fruit", "Sword", "Melee" },
 }
 
-local QuestDatabase = {
-    { MinLevel = 1,  MaxLevel = 9,    QuestName = "Soldier [Lv. 1]",         MobName = "Soldier",        NPCName = "QuestGiver_1" },
-    { MinLevel = 10, MaxLevel = 29,   QuestName = "Clown Pirate [Lv. 10]",   MobName = "Clown Pirate",   NPCName = "QuestGiver_2" },
-    { MinLevel = 30, MaxLevel = 49,   QuestName = "Smoky [Lv. 30]",          MobName = "Smoky",          NPCName = "QuestGiver_3" },
-    { MinLevel = 50, MaxLevel = 74,   QuestName = "Tashi [Lv. 50]",          MobName = "Tashi",          NPCName = "QuestGiver_4" },
-    { MinLevel = 75, MaxLevel = 9999, QuestName = "Clown Swordman [Lv. 75]", MobName = "Clown Swordman", NPCName = "QuestGiver_5" },
+export type QuestEntry = {
+    MinLevel: number,
+    MaxLevel: number,
+    QuestName: string,
+    MobName: string,
+    NPCName: string,
+}
+
+local QuestDatabase: { QuestEntry } = {
+    -- Sea 1: Starter Island -> Pirate Skull -> Desert -> Snow -> Marineford -> Sky -> Sabaody
+    { MinLevel = 1,    MaxLevel = 9,    QuestName = "Soldier [Lv. 1]",          MobName = "Soldier",         NPCName = "QuestGiver_1" },
+    { MinLevel = 10,   MaxLevel = 29,   QuestName = "Clown Pirate [Lv. 10]",    MobName = "Clown Pirate",    NPCName = "QuestGiver_2" },
+    { MinLevel = 30,   MaxLevel = 49,   QuestName = "Smoky [Lv. 30]",           MobName = "Smoky",           NPCName = "QuestGiver_3" },
+    { MinLevel = 50,   MaxLevel = 74,   QuestName = "Tashi [Lv. 50]",           MobName = "Tashi",           NPCName = "QuestGiver_4" },
+    { MinLevel = 75,   MaxLevel = 99,   QuestName = "Clown Swordman [Lv. 75]",  MobName = "Clown Swordman",  NPCName = "QuestGiver_5" },
+    { MinLevel = 100,  MaxLevel = 149,  QuestName = "The Clown [Lv. 100]",      MobName = "The Clown",       NPCName = "QuestGiver_6" },
+    { MinLevel = 150,  MaxLevel = 199,  QuestName = "Commander [Lv. 150]",      MobName = "Commander",       NPCName = "QuestGiver_7" },
+    { MinLevel = 200,  MaxLevel = 299,  QuestName = "Captain [Lv. 200]",        MobName = "Captain",         NPCName = "QuestGiver_8" },
+    { MinLevel = 300,  MaxLevel = 399,  QuestName = "Desert Thief [Lv. 300]",   MobName = "Desert Thief",    NPCName = "QuestGiver_9" },
+    { MinLevel = 400,  MaxLevel = 524,  QuestName = "Snow Soldier [Lv. 400]",   MobName = "Snow Soldier",    NPCName = "QuestGiver_10" },
+    { MinLevel = 525,  MaxLevel = 699,  QuestName = "Heavy Guard [Lv. 525]",    MobName = "Heavy Guard",     NPCName = "QuestGiver_11" },
+    { MinLevel = 700,  MaxLevel = 899,  QuestName = "Sky Soldier [Lv. 700]",    MobName = "Sky Soldier",     NPCName = "QuestGiver_12" },
+    { MinLevel = 900,  MaxLevel = 1199, QuestName = "Ball Man [Lv. 900]",       MobName = "Ball Man",        NPCName = "QuestGiver_13" },
+    { MinLevel = 1200, MaxLevel = 1499, QuestName = "Rumble Man [Lv. 1200]",    MobName = "Rumble Man",      NPCName = "QuestGiver_14" },
+    { MinLevel = 1500, MaxLevel = 1849, QuestName = "Soldier Fishman [Lv. 1500]", MobName = "Soldier Fishman", NPCName = "QuestGiver_15" },
+    { MinLevel = 1850, MaxLevel = 2249, QuestName = "Karate Fishman [Lv. 1850]", MobName = "Karate Fishman", NPCName = "QuestGiver_16" },
+    -- Sea 2 & Sea 3
+    { MinLevel = 2250, MaxLevel = 2749, QuestName = "Beast Pirate [Lv. 2250]",  MobName = "Beast Pirate",    NPCName = "QuestGiver_17" },
+    { MinLevel = 2750, MaxLevel = 3299, QuestName = "Skull Pirate [Lv. 2750]",  MobName = "Skull Pirate",    NPCName = "QuestGiver_18" },
+    { MinLevel = 3300, MaxLevel = 3999, QuestName = "Floresco Pirate [Lv. 3300]", MobName = "Floresco Pirate", NPCName = "QuestGiver_19" },
+    { MinLevel = 4000, MaxLevel = 9999, QuestName = "Dead Troupe [Lv. 4000]",   MobName = "Dead Troupe",     NPCName = "QuestGiver_20" },
 }
 
 local HubState = {
     Unlocked = false,
     MenuVisible = true,
-    ActiveTab = "Farm", -- "Farm" | "Stats" | "Sea"
-    SelectedStat = "Fruit", -- Mặc định chỉ số mục tiêu duy nhất (Melee / Defense / Sword / Fruit)
-    WeaponModeIndex = 1, -- 1: Đang cầm | 2: Fruit | 3: Sword | 4: Melee
+    ActiveTab = "Farm",
+    SelectedStat = "Fruit",
+    WeaponModeIndex = 1,
     Flags = {
         AutoFarmLevel = false,
+        AutoQuest = true, -- Bật sẵn tự nhận nhiệm vụ theo Level
         DoubleHit = false,
         AutoDungeon = false,
         AutoEvents = false,
@@ -67,7 +89,7 @@ local HubState = {
 }
 
 -- ============================================================================
--- 2. TRUY XUẤT REMOTE, DI CHUYỂN & TRANG BỊ VŨ KHÍ / FRUIT
+-- 2. TRUY XUẤT DỮ LIỆU LEVEL, NHIỆM VỤ & DI CHUYỂN
 -- ============================================================================
 local function GetRemote(name: string): RemoteEvent?
     local remotesFolder = ReplicatedStorage:FindFirstChild("Remotes")
@@ -92,6 +114,18 @@ local function GetCurrentLevel(): number
     return 1
 end
 
+local function GetQuestForCurrentLevel(): QuestEntry
+    local lvl = GetCurrentLevel()
+    local chosen = QuestDatabase[1]
+    for _, q in ipairs(QuestDatabase) do
+        if lvl >= q.MinLevel and lvl <= q.MaxLevel then
+            chosen = q
+            break
+        end
+    end
+    return chosen
+end
+
 local activeTween: Tween? = nil
 local function SmoothMoveTo(targetCFrame: CFrame)
     local char = LocalPlayer.Character
@@ -111,7 +145,9 @@ local function SmoothMoveTo(targetCFrame: CFrame)
     activeTween:Play()
 end
 
--- Hàm nhận diện & trang bị đúng Fruit (Dragon) hoặc Vũ khí theo chế độ đã chọn
+-- ============================================================================
+-- 3. TRANG BỊ VŨ KHÍ / FRUIT (DRAGON) & TẤN CÔNG M1
+-- ============================================================================
 local function EquipSelectedWeapon(): Tool?
     local char = LocalPlayer.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -120,7 +156,6 @@ local function EquipSelectedWeapon(): Tool?
     local mode = HubConfig.WeaponModes[HubState.WeaponModeIndex]
     local equipped = char:FindFirstChildOfClass("Tool")
 
-    -- Nếu đang ở chế độ "Đang cầm" và trên tay đã có Tool (ví dụ Dragon Fruit) -> giữ nguyên
     if mode == "Đang cầm" and equipped then
         return equipped
     end
@@ -128,7 +163,6 @@ local function EquipSelectedWeapon(): Tool?
     local backpack = LocalPlayer:FindFirstChild("Backpack")
     if not backpack then return equipped end
 
-    -- Nếu đã cầm đúng loại vũ khí mong muốn thì dùng luôn
     if equipped then
         local lowerEq = string.lower(equipped.Name)
         if mode == "Fruit" and (string.find(lowerEq, "fruit") or string.find(lowerEq, "dragon") or equipped:GetAttribute("IsFruit") == true) then
@@ -140,7 +174,6 @@ local function EquipSelectedWeapon(): Tool?
         end
     end
 
-    -- Tìm trong Backpack theo từ khóa của chế độ đang chọn
     local bestTool: Tool? = nil
     for _, item in ipairs(backpack:GetChildren()) do
         if item:IsA("Tool") then
@@ -161,7 +194,6 @@ local function EquipSelectedWeapon(): Tool?
                     break
                 end
             else
-                -- Chế độ "Đang cầm" khi tay không: ưu tiên Fruit/Dragon trước, sau đó đến Tool đầu tiên
                 if string.find(lowerName, "dragon") or string.find(lowerName, "fruit") then
                     bestTool = item
                     break
@@ -180,17 +212,12 @@ local function EquipSelectedWeapon(): Tool?
     return equipped
 end
 
--- Kích hoạt đòn đánh thường (M1) tương thích cả Fruit (Dragon), Sword và Melee
 local lastAttackTick = 0
 local function TriggerSingleM1(tool: Tool?, target: Model)
-    -- 1. Kích hoạt qua API chuẩn của Tool
     if tool then
-        pcall(function()
-            tool:Activate()
-        end)
+        pcall(function() tool:Activate() end)
     end
 
-    -- 2. Mô phỏng nhấp chuột/chạm M1 (bắt buộc với các Fruit như Dragon có RequiresHandle = false)
     if VirtualUser then
         pcall(function()
             VirtualUser:CaptureController()
@@ -205,7 +232,6 @@ local function TriggerSingleM1(tool: Tool?, target: Model)
         end)
     end
 
-    -- 3. Gửi gói tin tới Remote tấn công của Server / Sandbox
     local combatRemote = GetRemote("CombatAttack")
     if combatRemote then
         combatRemote:FireServer(target, if tool then tool.Name else "FruitM1")
@@ -273,40 +299,124 @@ local function GetTargetMob(nameFilter: string?, onlyBoss: boolean): Model?
 end
 
 -- ============================================================================
--- 3. CÁC MÔ-ĐUN TÍNH NĂNG (FARM, BOSS, DUNGEON, SINGLE-STAT)
+-- 4. HỆ THỐNG TỰ NHẬN NHIỆM VỤ THEO LEVEL (KHÔNG XUNG ĐỘT DI CHUYỂN)
 -- ============================================================================
-local lastQuestTick = 0
-local function EnsureActiveQuest(): string
-    local lvl = GetCurrentLevel()
-    local chosen = QuestDatabase[1]
-    for _, q in ipairs(QuestDatabase) do
-        if lvl >= q.MinLevel and lvl <= q.MaxLevel then
-            chosen = q
-            break
+local function FindQuestNPC(questEntry: QuestEntry): Model?
+    local npcFolders = {
+        workspace:FindFirstChild("QuestNPCs"),
+        workspace:FindFirstChild("NPC"),
+        workspace:FindFirstChild("NPCs"),
+    }
+
+    -- 1. Tìm chính xác theo tên NPCName
+    for _, folder in ipairs(npcFolders) do
+        if folder then
+            local exact = folder:FindFirstChild(questEntry.NPCName)
+            if exact and exact:IsA("Model") then return exact end
         end
     end
 
-    local questGui = PlayerGui:FindFirstChild("QuestGui") :: ScreenGui?
-    if not questGui or not questGui.Enabled then
-        local npcFolder = workspace:FindFirstChild("QuestNPCs") or workspace:FindFirstChild("NPC")
-        local npc = npcFolder and npcFolder:FindFirstChild(chosen.NPCName) :: Model?
-        if npc and npc.PrimaryPart then
-            SmoothMoveTo(npc.PrimaryPart.CFrame * CFrame.new(0, 0, -4))
-            if tick() - lastQuestTick >= 1.0 then
-                lastQuestTick = tick()
-                local questRemote = GetRemote("QuestRemote")
-                if questRemote then
-                    questRemote:FireServer("AcceptQuest", chosen.QuestName)
+    -- 2. Tìm theo tên nhiệm vụ hoặc tên quái trong tên NPC / Attribute
+    for _, folder in ipairs(npcFolders) do
+        if folder then
+            for _, npc in ipairs(folder:GetChildren()) do
+                if npc:IsA("Model") then
+                    local qAttr = npc:GetAttribute("QuestName")
+                    if (typeof(qAttr) == "string" and string.find(qAttr, questEntry.MobName, 1, true))
+                        or string.find(npc.Name, questEntry.MobName, 1, true) then
+                        return npc
+                    end
                 end
+            end
+            -- Nếu trong Sandbox chỉ có tối đa QuestGiver_5, lấy NPC cấp cao nhất hiện có
+            local fallbackNpc = folder:FindFirstChild("QuestGiver_5") or folder:FindFirstChildWhichIsA("Model")
+            if fallbackNpc then return fallbackNpc end
+        end
+    end
+
+    return nil
+end
+
+local function HasActiveMatchingQuest(questEntry: QuestEntry): boolean
+    local questGui = PlayerGui:FindFirstChild("QuestGui") :: ScreenGui?
+    if questGui and questGui.Enabled then
+        local label = questGui:FindFirstChild("QuestLabel", true) :: TextLabel?
+        if label and string.find(label.Text, questEntry.MobName, 1, true) then
+            return true
+        end
+        -- Nếu đang giữ nhiệm vụ cũ của cấp thấp hơn -> hủy để nhận nhiệm vụ cấp mới
+        local cancelRemote = GetRemote("QuestRemote")
+        if cancelRemote then
+            cancelRemote:FireServer("CancelQuest")
+        end
+    end
+    return false
+end
+
+local lastQuestTick = 0
+-- Trả về (isQuestReady: boolean, targetMobName: string)
+local function ProcessAutoQuest(): (boolean, string)
+    local chosen = GetQuestForCurrentLevel()
+
+    -- Nếu đã nhận đúng nhiệm vụ phù hợp với cấp độ -> sẵn sàng đánh quái
+    if HasActiveMatchingQuest(chosen) then
+        return true, chosen.MobName
+    end
+
+    -- Chưa có nhiệm vụ -> ưu tiên bay tới NPC để nhận trước khi đánh quái
+    local npc = FindQuestNPC(chosen)
+    if npc then
+        local npcPart = npc.PrimaryPart or npc:FindFirstChild("HumanoidRootPart") :: BasePart? or npc:FindFirstChildWhichIsA("BasePart")
+        local char = LocalPlayer.Character
+        local hrp = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+
+        if npcPart and hrp then
+            local dist = (hrp.Position - npcPart.Position).Magnitude
+            if dist > 12 then
+                SmoothMoveTo(npcPart.CFrame * CFrame.new(0, 0, -4))
+                return false, chosen.MobName -- Chưa tới nơi, tạm dừng đánh quái để bay tới NPC
+            else
+                -- Đã đứng sát NPC -> gửi yêu cầu nhận nhiệm vụ
+                if tick() - lastQuestTick >= 0.75 then
+                    lastQuestTick = tick()
+                    local questRemote = GetRemote("QuestRemote")
+                    if questRemote then
+                        questRemote:FireServer("AcceptQuest", chosen.QuestName)
+                    end
+
+                    -- Hỗ trợ kích hoạt ProximityPrompt nếu map dùng Prompt để nhận Quest
+                    local prompt = npc:FindFirstChildWhichIsA("ProximityPrompt", true)
+                    if prompt and typeof((getgenv and (getgenv() :: any).fireproximityprompt) or fireproximityprompt) == "function" then
+                        pcall(function()
+                            (fireproximityprompt :: any)(prompt)
+                        end)
+                    end
+                end
+                return false, chosen.MobName -- Chờ Server phản hồi bật QuestGui
             end
         end
     end
-    return chosen.MobName
+
+    -- Nếu map không có NPC nào -> cho phép farm trực tiếp
+    return true, chosen.MobName
 end
 
+-- ============================================================================
+-- 5. CÁC MÔ-ĐUN TÍNH NĂNG (FARM, BOSS, DUNGEON, SINGLE-STAT)
+-- ============================================================================
 local function StepAutoFarmLevel()
     if not HubState.Flags.AutoFarmLevel or HubState.Flags.AutoBoss then return end
-    local targetMobName = EnsureActiveQuest()
+
+    local targetMobName: string? = nil
+    if HubState.Flags.AutoQuest then
+        local questReady, mobName = ProcessAutoQuest()
+        if not questReady then
+            -- Đang trên đường tới NPC nhận nhiệm vụ -> không ghi đè Tween sang quái
+            return
+        end
+        targetMobName = mobName
+    end
+
     local mob = GetTargetMob(targetMobName, false) or GetTargetMob(nil, false)
     if mob then
         local mHrp = mob:FindFirstChild("HumanoidRootPart") :: BasePart?
@@ -384,7 +494,6 @@ local function StepAutoSkills()
     end
 end
 
--- Nâng điểm tự động vào ĐÚNG 1 CHỈ SỐ CỤ THỂ đã chọn (HubState.SelectedStat)
 local lastStatTick = 0
 local function AllocatePointsToSelectedStat(pointsToSpend: number)
     local statRemote = GetRemote("AddStat")
@@ -428,7 +537,7 @@ local function StepSeaBeastRace()
 end
 
 -- ============================================================================
--- 4. GIAO DIỆN NGANG RỘNG TỐI ƯU CHO ĐIỆN THOẠI (520 x 265)
+-- 6. GIAO DIỆN NGANG RỘNG TỐI ƯU CHO ĐIỆN THOẠI (520 x 275)
 -- ============================================================================
 local function MakeDraggable(frame: Frame, handle: GuiObject)
     local dragging = false
@@ -467,7 +576,6 @@ local function BuildHubUI()
     screenGui.IgnoreGuiInset = true
     screenGui.Parent = PlayerGui
 
-    -- Nút tròn/pill nổi trên góc màn hình điện thoại để bật/tắt nhanh menu
     local mobileTogglePill = Instance.new("TextButton")
     mobileTogglePill.Name = "MobileTogglePill"
     mobileTogglePill.Size = UDim2.new(0, 88, 0, 34)
@@ -537,11 +645,11 @@ local function BuildHubUI()
     verifyBtn.Parent = keyFrame
     Instance.new("UICorner", verifyBtn).CornerRadius = UDim.new(0, 6)
 
-    -- --- KHUNG MENU NGANG RỘNG (520 x 265) TỐI ƯU CHO ĐIỆN THOẠI ---
+    -- --- KHUNG MENU NGANG RỘNG (520 x 275) ---
     local mainFrame = Instance.new("Frame")
     mainFrame.Name = "MainLandscapeFrame"
-    mainFrame.Size = UDim2.new(0, 520, 0, 265)
-    mainFrame.Position = UDim2.new(0.5, -260, 0.5, -132)
+    mainFrame.Size = UDim2.new(0, 520, 0, 275)
+    mainFrame.Position = UDim2.new(0.5, -260, 0.5, -137)
     mainFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 26)
     mainFrame.Visible = false
     mainFrame.Parent = screenGui
@@ -550,9 +658,8 @@ local function BuildHubUI()
     ms.Color = Color3.fromRGB(235, 180, 45)
     ms.Thickness = 1.5
 
-    -- Thanh tiêu đề ngang
     local topBar = Instance.new("Frame")
-    topBar.Size = UDim2.new(1, 0, 0, 36)
+    topBar.Size = UDim2.new(1, 0, 0, 34)
     topBar.BackgroundColor3 = Color3.fromRGB(30, 30, 38)
     topBar.Parent = mainFrame
     Instance.new("UICorner", topBar).CornerRadius = UDim.new(0, 10)
@@ -561,7 +668,7 @@ local function BuildHubUI()
     hubTitle.Size = UDim2.new(0.75, 0, 1, 0)
     hubTitle.Position = UDim2.new(0.03, 0, 0, 0)
     hubTitle.BackgroundTransparency = 1
-    hubTitle.Text = "WUKONG HUB | King Legacy (Mobile Edition)"
+    hubTitle.Text = "WUKONG HUB | King Legacy (Mobile)"
     hubTitle.TextColor3 = Color3.fromRGB(235, 180, 45)
     hubTitle.TextXAlignment = Enum.TextXAlignment.Left
     hubTitle.Font = Enum.Font.GothamBold
@@ -569,8 +676,8 @@ local function BuildHubUI()
     hubTitle.Parent = topBar
 
     local hideBtn = Instance.new("TextButton")
-    hideBtn.Size = UDim2.new(0, 54, 0, 26)
-    hideBtn.Position = UDim2.new(1, -92, 0.5, -13)
+    hideBtn.Size = UDim2.new(0, 54, 0, 24)
+    hideBtn.Position = UDim2.new(1, -92, 0.5, -12)
     hideBtn.BackgroundColor3 = Color3.fromRGB(52, 52, 66)
     hideBtn.Text = "Ẩn"
     hideBtn.TextColor3 = Color3.new(1, 1, 1)
@@ -580,8 +687,8 @@ local function BuildHubUI()
     Instance.new("UICorner", hideBtn).CornerRadius = UDim.new(0, 6)
 
     local closeBtn = Instance.new("TextButton")
-    closeBtn.Size = UDim2.new(0, 28, 0, 26)
-    closeBtn.Position = UDim2.new(1, -34, 0.5, -13)
+    closeBtn.Size = UDim2.new(0, 28, 0, 24)
+    closeBtn.Position = UDim2.new(1, -34, 0.5, -12)
     closeBtn.BackgroundColor3 = Color3.fromRGB(190, 55, 55)
     closeBtn.Text = "X"
     closeBtn.TextColor3 = Color3.new(1, 1, 1)
@@ -593,10 +700,9 @@ local function BuildHubUI()
     MakeDraggable(keyFrame, keyTitle)
     MakeDraggable(mainFrame, topBar)
 
-    -- Cột Tab bên trái (122px)
     local sidebar = Instance.new("Frame")
-    sidebar.Size = UDim2.new(0, 122, 1, -44)
-    sidebar.Position = UDim2.new(0, 8, 0, 40)
+    sidebar.Size = UDim2.new(0, 122, 1, -42)
+    sidebar.Position = UDim2.new(0, 8, 0, 38)
     sidebar.BackgroundColor3 = Color3.fromRGB(26, 26, 34)
     sidebar.Parent = mainFrame
     Instance.new("UICorner", sidebar).CornerRadius = UDim.new(0, 8)
@@ -604,14 +710,12 @@ local function BuildHubUI()
     local sideLayout = Instance.new("UIListLayout", sidebar)
     sideLayout.Padding = UDim.new(0, 6)
     sideLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-
     local sidePad = Instance.new("UIPadding", sidebar)
     sidePad.PaddingTop = UDim.new(0, 8)
 
-    -- Vùng nội dung bên phải (376px)
     local contentHolder = Instance.new("Frame")
-    contentHolder.Size = UDim2.new(1, -142, 1, -44)
-    contentHolder.Position = UDim2.new(0, 136, 0, 40)
+    contentHolder.Size = UDim2.new(1, -142, 1, -42)
+    contentHolder.Position = UDim2.new(0, 136, 0, 38)
     contentHolder.BackgroundTransparency = 1
     contentHolder.Parent = mainFrame
 
@@ -653,27 +757,22 @@ local function BuildHubUI()
         page.Parent = contentHolder
         pages[tabKey] = page
 
-        tBtn.MouseButton1Click:Connect(function()
-            SwitchTab(tabKey)
-        end)
-
+        tBtn.MouseButton1Click:Connect(function() SwitchTab(tabKey) end)
         return page
     end
 
-    local farmPage = CreateTab("Farm", "Farm & Đánh")
+    local farmPage = CreateTab("Farm", "Farm & NV")
     local statsPage = CreateTab("Stats", "Nâng 1 Stat")
     local seaPage = CreateTab("Sea", "Dungeon & Sea")
 
-    -- Hàm tạo nút 2 cột gọn gàng cho giao diện ngang
     local function CreateGridToggle(parent: Instance, labelText: string, flagKey: string, onTrigger: (() -> ())?)
         local btn = Instance.new("TextButton")
-        btn.Size = UDim2.new(0.485, 0, 0, 40)
-        btn.BackgroundColor3 = Color3.fromRGB(36, 36, 46)
-        btn.TextColor3 = Color3.fromRGB(230, 230, 235)
+        btn.BackgroundColor3 = if HubState.Flags[flagKey] then Color3.fromRGB(220, 165, 35) else Color3.fromRGB(36, 36, 46)
+        btn.TextColor3 = if HubState.Flags[flagKey] then Color3.fromRGB(18, 18, 22) else Color3.fromRGB(230, 230, 235)
         btn.Font = Enum.Font.GothamSemibold
         btn.TextSize = 12
         btn.TextWrapped = true
-        btn.Text = labelText .. "\n[TẮT]"
+        btn.Text = labelText .. (if HubState.Flags[flagKey] then "\n[BẬT]" else "\n[TẮT]")
         btn.Parent = parent
         Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 7)
 
@@ -701,17 +800,33 @@ local function BuildHubUI()
         end)
     end
 
-    -- --- TAB 1: FARM & ĐÁNH (Lưới 2 cột tối ưu ngón tay cái) ---
-    local farmGrid = Instance.new("UIGridLayout", farmPage)
-    farmGrid.CellSize = UDim2.new(0.485, 0, 0, 46)
-    farmGrid.CellPadding = UDim2.new(0.03, 0, 0, 8)
+    -- --- TAB 1: FARM & TỰ NHẬN NHIỆM VỤ THEO LEVEL ---
+    local questLiveBar = Instance.new("TextLabel")
+    questLiveBar.Size = UDim2.new(1, 0, 0, 22)
+    questLiveBar.BackgroundColor3 = Color3.fromRGB(28, 28, 36)
+    questLiveBar.TextColor3 = Color3.fromRGB(130, 235, 165)
+    questLiveBar.Font = Enum.Font.GothamSemibold
+    questLiveBar.TextSize = 11
+    questLiveBar.Text = "Lv. 1 | NV mục tiêu: Soldier [Lv. 1]"
+    questLiveBar.Parent = farmPage
+    Instance.new("UICorner", questLiveBar).CornerRadius = UDim.new(0, 5)
 
-    CreateGridToggle(farmPage, "Auto Farm Level", "AutoFarmLevel")
-    CreateGridToggle(farmPage, "Double Hit (M1 x2)", "DoubleHit")
-    CreateGridToggle(farmPage, "Auto Boss Farm", "AutoBoss")
-    CreateGridToggle(farmPage, "Auto Skills (Z-B)", "AutoSkills")
+    local farmGridHolder = Instance.new("Frame")
+    farmGridHolder.Size = UDim2.new(1, 0, 1, -28)
+    farmGridHolder.Position = UDim2.new(0, 0, 0, 28)
+    farmGridHolder.BackgroundTransparency = 1
+    farmGridHolder.Parent = farmPage
 
-    -- Nút chọn chế độ vũ khí (hỗ trợ Fruit Dragon / Sword / Melee)
+    local farmGrid = Instance.new("UIGridLayout", farmGridHolder)
+    farmGrid.CellSize = UDim2.new(0.485, 0, 0, 58)
+    farmGrid.CellPadding = UDim2.new(0.03, 0, 0, 6)
+
+    CreateGridToggle(farmGridHolder, "Auto Farm Level", "AutoFarmLevel")
+    CreateGridToggle(farmGridHolder, "Auto Quest (NV Level)", "AutoQuest")
+    CreateGridToggle(farmGridHolder, "Double Hit (M1 x2)", "DoubleHit")
+    CreateGridToggle(farmGridHolder, "Auto Boss Farm", "AutoBoss")
+    CreateGridToggle(farmGridHolder, "Auto Skills (Z-B)", "AutoSkills")
+
     local weaponModeBtn = Instance.new("TextButton")
     weaponModeBtn.BackgroundColor3 = Color3.fromRGB(48, 52, 68)
     weaponModeBtn.TextColor3 = Color3.fromRGB(235, 180, 45)
@@ -719,7 +834,7 @@ local function BuildHubUI()
     weaponModeBtn.TextSize = 12
     weaponModeBtn.TextWrapped = true
     weaponModeBtn.Text = "Vũ khí: " .. HubConfig.WeaponModes[HubState.WeaponModeIndex] .. "\n(Bấm để đổi)"
-    weaponModeBtn.Parent = farmPage
+    weaponModeBtn.Parent = farmGridHolder
     Instance.new("UICorner", weaponModeBtn).CornerRadius = UDim.new(0, 7)
 
     weaponModeBtn.MouseButton1Click:Connect(function()
@@ -729,7 +844,7 @@ local function BuildHubUI()
 
     -- --- TAB 2: NÂNG STAT VÀO 1 CHỈ SỐ CỤ THỂ ---
     local statHeader = Instance.new("TextLabel")
-    statHeader.Size = UDim2.new(1, 0, 0, 26)
+    statHeader.Size = UDim2.new(1, 0, 0, 24)
     statHeader.BackgroundTransparency = 1
     statHeader.TextColor3 = Color3.fromRGB(235, 180, 45)
     statHeader.Font = Enum.Font.GothamBold
@@ -738,10 +853,9 @@ local function BuildHubUI()
     statHeader.Text = "Chọn 1 chỉ số duy nhất để cộng điểm:"
     statHeader.Parent = statsPage
 
-    -- Hàng 4 nút chọn 1 trong 4 chỉ số (Melee | Defense | Sword | Fruit)
     local statChoiceRow = Instance.new("Frame")
     statChoiceRow.Size = UDim2.new(1, 0, 0, 42)
-    statChoiceRow.Position = UDim2.new(0, 0, 0, 30)
+    statChoiceRow.Position = UDim2.new(0, 0, 0, 28)
     statChoiceRow.BackgroundTransparency = 1
     statChoiceRow.Parent = statsPage
 
@@ -791,22 +905,20 @@ local function BuildHubUI()
         end)
     end
 
-    -- Hiển thị thông số điểm hiện tại theo thời gian thực
     local statLiveInfo = Instance.new("TextLabel")
     statLiveInfo.Size = UDim2.new(1, 0, 0, 24)
-    statLiveInfo.Position = UDim2.new(0, 0, 0, 78)
+    statLiveInfo.Position = UDim2.new(0, 0, 0, 76)
     statLiveInfo.BackgroundTransparency = 1
     statLiveInfo.TextColor3 = Color3.fromRGB(160, 220, 175)
     statLiveInfo.Font = Enum.Font.Gotham
     statLiveInfo.TextSize = 12
     statLiveInfo.TextXAlignment = Enum.TextXAlignment.Left
-    statLiveInfo.Text = "Điểm chưa cộng: 0 | Đang chọn: Fruit"
+    statLiveInfo.Text = "Điểm khả dụng: 0 | Đang chọn: Fruit"
     statLiveInfo.Parent = statsPage
 
-    -- Nút bật/tắt tự động nâng vào đúng 1 chỉ số đã chọn
     autoSingleStatBtn = Instance.new("TextButton")
-    autoSingleStatBtn.Size = UDim2.new(1, 0, 0, 42)
-    autoSingleStatBtn.Position = UDim2.new(0, 0, 0, 108)
+    autoSingleStatBtn.Size = UDim2.new(1, 0, 0, 44)
+    autoSingleStatBtn.Position = UDim2.new(0, 0, 0, 106)
     autoSingleStatBtn.BackgroundColor3 = Color3.fromRGB(36, 36, 46)
     autoSingleStatBtn.TextColor3 = Color3.fromRGB(230, 230, 235)
     autoSingleStatBtn.Font = Enum.Font.GothamBold
@@ -826,9 +938,8 @@ local function BuildHubUI()
         RefreshStatSelectionUI()
     end)
 
-    -- Nút bấm 1 chạm dồn toàn bộ điểm hiện có vào chỉ số đó
     dumpAllStatBtn = Instance.new("TextButton")
-    dumpAllStatBtn.Size = UDim2.new(1, 0, 0, 40)
+    dumpAllStatBtn.Size = UDim2.new(1, 0, 0, 44)
     dumpAllStatBtn.Position = UDim2.new(0, 0, 0, 158)
     dumpAllStatBtn.BackgroundColor3 = Color3.fromRGB(52, 85, 130)
     dumpAllStatBtn.TextColor3 = Color3.new(1, 1, 1)
@@ -847,22 +958,30 @@ local function BuildHubUI()
 
     RefreshStatSelectionUI()
 
-    -- Cập nhật hiển thị điểm stat trực tiếp trên UI
+    -- Cập nhật thông tin Level / Quest & Stat theo thời gian thực
     table.insert(HubState.Connections, RunService.RenderStepped:Connect(function()
-        if not statsPage.Visible then return end
-        local pStats = LocalPlayer:FindFirstChild("PlayerStats")
-        if pStats then
-            local pts = pStats:FindFirstChild("Points") :: IntValue?
-            local curStat = pStats:FindFirstChild(HubState.SelectedStat) :: IntValue?
-            local ptsVal = if pts then pts.Value else 0
-            local statVal = if curStat then curStat.Value else 1
-            statLiveInfo.Text = string.format("Điểm khả dụng: %d  |  %s hiện tại: %d", ptsVal, HubState.SelectedStat, statVal)
+        if farmPage.Visible then
+            local lvl = GetCurrentLevel()
+            local q = GetQuestForCurrentLevel()
+            local activeFlag = HasActiveMatchingQuest(q)
+            local statusStr = if activeFlag then "Đang làm" else "Chờ nhận"
+            questLiveBar.Text = string.format("Lv.%d | %s (%s)", lvl, q.QuestName, statusStr)
+        end
+        if statsPage.Visible then
+            local pStats = LocalPlayer:FindFirstChild("PlayerStats")
+            if pStats then
+                local pts = pStats:FindFirstChild("Points") :: IntValue?
+                local curStat = pStats:FindFirstChild(HubState.SelectedStat) :: IntValue?
+                local ptsVal = if pts then pts.Value else 0
+                local statVal = if curStat then curStat.Value else 1
+                statLiveInfo.Text = string.format("Điểm khả dụng: %d  |  %s hiện tại: %d", ptsVal, HubState.SelectedStat, statVal)
+            end
         end
     end))
 
-    -- --- TAB 3: DUNGEON & SEA (Lưới 2 cột) ---
+    -- --- TAB 3: DUNGEON & SEA ---
     local seaGrid = Instance.new("UIGridLayout", seaPage)
-    seaGrid.CellSize = UDim2.new(0.485, 0, 0, 46)
+    seaGrid.CellSize = UDim2.new(0.485, 0, 0, 58)
     seaGrid.CellPadding = UDim2.new(0.03, 0, 0, 8)
 
     CreateGridToggle(seaPage, "Auto Dungeon", "AutoDungeon")
@@ -870,7 +989,7 @@ local function BuildHubUI()
     CreateGridToggle(seaPage, "Sea Beast Race", "SeaBeastRace")
     CreateGridToggle(seaPage, "Unlock Sea", "UnlockSea", TriggerUnlockSea)
 
-    -- --- XỬ LÝ XÁC THỰC KEY & ẨN/HIỆN MENU TRÊN ĐIỆN THOẠI ---
+    -- --- XỬ LÝ KEY & ẨN/HIỆN MENU ---
     verifyBtn.MouseButton1Click:Connect(function()
         if keyInput.Text == HubConfig.ValidKey then
             HubState.Unlocked = true
@@ -906,7 +1025,7 @@ local function BuildHubUI()
 end
 
 -- ============================================================================
--- 5. VÒNG LẶP ĐIỀU PHỐI TRUNG TÂM
+-- 7. VÒNG LẶP ĐIỀU PHỐI TRUNG TÂM
 -- ============================================================================
 BuildHubUI()
 
