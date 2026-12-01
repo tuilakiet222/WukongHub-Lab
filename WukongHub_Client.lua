@@ -1,7 +1,7 @@
 --!strict
 --[[
     TÊN FILE: WukongHub_Client.lua
-    PHIÊN BẢN: Mobile Landscape + Auto Quest Level + Fix Fruit M1 + Single-Stat + Auto Code + Safe Fix Lag
+    PHIÊN BẢN: Audited & Patched (Anti-Jitter Tween + PlatformStand Lock + Dynamic Mobile M1 + Quest Anti-Softlock)
     KEY MẶC ĐỊNH: WUKONG-2026-KL
 ]]
 
@@ -22,13 +22,15 @@ local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
 -- ============================================================================
--- 1. CẤU HÌNH, DANH SÁCH CODE & BẢNG NHIỆM VỤ KING LEGACY
+-- 1. CẤU HÌNH, DANH SÁCH CODE & BẢNG NHIỆM VỤ THEO CẤP ĐỘ
 -- ============================================================================
 local HubConfig = {
     ValidKey = "WUKONG-2026-KL",
-    TweenSpeed = 210,
-    FarmOffset = CFrame.new(0, 6.5, 1.5),
-    SeaBeastOffset = CFrame.new(0, 22, 12),
+    TweenSpeed = 220,
+    SafeSkyAltitude = 180,
+    MinWaterFloorY = 14,
+    HoverPresets = { 10, 12, 15, 18 },
+    SeaBeastOffset = CFrame.new(0, 26, 14),
     SkillKeys = { "Z", "X", "C", "V", "B" },
     StatList = { "Melee", "Defense", "Sword", "Fruit" },
     WeaponModes = { "Đang cầm", "Fruit", "Sword", "Melee" },
@@ -67,9 +69,9 @@ local QuestDatabase: { QuestEntry } = {
     { MinLevel = 30,   MaxLevel = 49,   QuestName = "Smoky [Lv. 30]",            MobName = "Smoky",            NPCName = "QuestGiver_3" },
     { MinLevel = 50,   MaxLevel = 74,   QuestName = "Tashi [Lv. 50]",            MobName = "Tashi",            NPCName = "QuestGiver_4" },
     { MinLevel = 75,   MaxLevel = 99,   QuestName = "Clown Swordman [Lv. 75]",   MobName = "Clown Swordman",   NPCName = "QuestGiver_5" },
-    { MinLevel = 100,  MaxLevel = 149,  QuestName = "The Clown [Lv. 100]",       MobName = "The Clown",        NPCName = "QuestGiver_6" },
-    { MinLevel = 150,  MaxLevel = 199,  QuestName = "Commander [Lv. 150]",       MobName = "Commander",        NPCName = "QuestGiver_7" },
-    { MinLevel = 200,  MaxLevel = 299,  QuestName = "Captain [Lv. 200]",         MobName = "Captain",          NPCName = "QuestGiver_8" },
+    { MinLevel = 100,  MaxLevel = 149,  QuestName = "The Clown [Lv. 100]",       MobName = "The Clown",       NPCName = "QuestGiver_6" },
+    { MinLevel = 150,  MaxLevel = 199,  QuestName = "Commander [Lv. 150]",       MobName = "Commander",       NPCName = "QuestGiver_7" },
+    { MinLevel = 200,  MaxLevel = 299,  QuestName = "Captain [Lv. 200]",         MobName = "Captain",         NPCName = "QuestGiver_8" },
     { MinLevel = 300,  MaxLevel = 399,  QuestName = "Desert Thief [Lv. 300]",    MobName = "Desert Thief",     NPCName = "QuestGiver_9" },
     { MinLevel = 400,  MaxLevel = 524,  QuestName = "Snow Soldier [Lv. 400]",    MobName = "Snow Soldier",     NPCName = "QuestGiver_10" },
     { MinLevel = 525,  MaxLevel = 699,  QuestName = "Heavy Guard [Lv. 525]",     MobName = "Heavy Guard",      NPCName = "QuestGiver_11" },
@@ -90,12 +92,18 @@ local HubState = {
     ActiveTab = "Farm",
     SelectedStat = "Fruit",
     WeaponModeIndex = 1,
+    HoverPresetIndex = 2,
+    SafeHoverHeight = 12,
     IsRedeemingCodes = false,
     CodeStatusText = "Sẵn sàng nhập 17 mã quà tặng",
     FixLagStatusText = "Chưa kích hoạt tối ưu đồ họa",
+    FlightPhaseText = "Chờ lệnh",
+    LastAcceptedQuestName = "",
+    QuestAttemptCount = 0,
     Flags = {
         AutoFarmLevel = false,
         AutoQuest = true,
+        AvoidSea = true,
         DoubleHit = false,
         AutoDungeon = false,
         AutoEvents = false,
@@ -111,8 +119,12 @@ local HubState = {
 }
 
 -- ============================================================================
--- 2. TRUY XUẤT REMOTE, DỮ LIỆU & DI CHUYỂN
+-- 2. HÀM TIỆN ÍCH, DỮ LIỆU LEVEL & CHUẨN HÓA TÊN QUÁI
 -- ============================================================================
+local function TrimString(str: string): string
+    return string.match(str, "^%s*(.-)%s*$") or ""
+end
+
 local function GetRemote(name: string): RemoteEvent?
     local remotesFolder = ReplicatedStorage:FindFirstChild("Remotes")
     if remotesFolder then
@@ -121,6 +133,19 @@ local function GetRemote(name: string): RemoteEvent?
     end
     local fallback = ReplicatedStorage:FindFirstChild(name, true)
     return if fallback and fallback:IsA("RemoteEvent") then fallback else nil
+end
+
+local function NormalizeMobName(rawName: string): string
+    local cleaned = string.gsub(rawName, "%s*%[.-%]", "")
+    cleaned = string.gsub(cleaned, "%s*%(.-%)", "")
+    cleaned = string.gsub(cleaned, "_", " ")
+    return string.lower(TrimString(cleaned))
+end
+
+local function IsExactMobMatch(instanceName: string, targetMobName: string): boolean
+    local normInst = NormalizeMobName(instanceName)
+    local normTarget = NormalizeMobName(targetMobName)
+    return normInst == normTarget
 end
 
 local function GetCurrentLevel(): number
@@ -148,27 +173,120 @@ local function GetQuestForCurrentLevel(): QuestEntry
     return chosen
 end
 
+-- ============================================================================
+-- 3. ĐỘNG CƠ DI CHUYỂN MƯỢT (ANTI-JITTER TWEEN & PLATFORMSTAND LOCK)
+-- ============================================================================
 local activeTween: Tween? = nil
-local function SmoothMoveTo(targetCFrame: CFrame)
-    local char = LocalPlayer.Character
-    local hum = char and char:FindFirstChildOfClass("Humanoid")
-    local hrp = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
-    if not hum or not hrp or hum.Health <= 0 then return end
+local isTweenPlaying = false
+local lastTweenDest: Vector3? = nil
 
-    local dist = (hrp.Position - targetCFrame.Position).Magnitude
-    if dist < 5 then
-        hrp.CFrame = targetCFrame
+local function SetFlightPhysicsLock(enabled: boolean)
+    local char = LocalPlayer.Character
+    if not char then return end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    local hrp = char:FindFirstChild("HumanoidRootPart") :: BasePart?
+
+    if hum then
+        hum.PlatformStand = enabled
+    end
+    if hrp and enabled then
+        hrp.AssemblyLinearVelocity = Vector3.zero
+        hrp.AssemblyAngularVelocity = Vector3.zero
+    end
+end
+
+local function StopAllFlight()
+    if activeTween then
+        activeTween:Cancel()
+        activeTween = nil
+    end
+    isTweenPlaying = false
+    lastTweenDest = nil
+    HubState.FlightPhaseText = "Chờ lệnh"
+    SetFlightPhysicsLock(false)
+end
+
+local function RunTweenStep(hrp: BasePart, destCFrame: CFrame)
+    local dist = (hrp.Position - destCFrame.Position).Magnitude
+    if dist < 4 then
+        if activeTween then
+            activeTween:Cancel()
+            activeTween = nil
+        end
+        isTweenPlaying = false
+        lastTweenDest = destCFrame.Position
+        hrp.CFrame = destCFrame
         return
     end
 
-    if activeTween then activeTween:Cancel() end
-    local duration = math.clamp(dist / HubConfig.TweenSpeed, 0.05, 3.5)
-    activeTween = TweenService:Create(hrp, TweenInfo.new(duration, Enum.EasingStyle.Linear), { CFrame = targetCFrame })
-    activeTween:Play()
+    -- Không hủy và tạo lại Tween liên tục nếu đích đến không dịch chuyển đáng kể (tránh giật 60Hz)
+    if isTweenPlaying and activeTween and lastTweenDest then
+        if (lastTweenDest - destCFrame.Position).Magnitude < 3.5 then
+            return
+        end
+    end
+
+    if activeTween then
+        activeTween:Cancel()
+    end
+
+    lastTweenDest = destCFrame.Position
+    local duration = math.clamp(dist / HubConfig.TweenSpeed, 0.06, 3.5)
+    local tween = TweenService:Create(hrp, TweenInfo.new(duration, Enum.EasingStyle.Linear), { CFrame = destCFrame })
+    activeTween = tween
+    isTweenPlaying = true
+
+    tween.Completed:Connect(function()
+        if activeTween == tween then
+            isTweenPlaying = false
+        end
+    end)
+    tween:Play()
+end
+
+local function SmoothMoveTo(targetCFrame: CFrame, avoidWater: boolean?)
+    local char = LocalPlayer.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    local hrp = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+    if not hum or not hrp or hum.Health <= 0 then
+        StopAllFlight()
+        return
+    end
+
+    SetFlightPhysicsLock(true)
+
+    local useSeaAvoidance = if avoidWater ~= nil then avoidWater else HubState.Flags.AvoidSea
+    local curPos = hrp.Position
+    local destPos = targetCFrame.Position
+
+    if useSeaAvoidance then
+        local horizontalDist = Vector3.new(destPos.X - curPos.X, 0, destPos.Z - curPos.Z).Magnitude
+        local safeSkyY = math.max(HubConfig.SafeSkyAltitude, destPos.Y + 45)
+
+        if horizontalDist > 90 then
+            if curPos.Y < safeSkyY - 12 then
+                HubState.FlightPhaseText = "Cất cánh né biển"
+                RunTweenStep(hrp, CFrame.new(curPos.X, safeSkyY, curPos.Z))
+                return
+            else
+                HubState.FlightPhaseText = "Bay cao qua biển"
+                RunTweenStep(hrp, CFrame.new(destPos.X, safeSkyY, destPos.Z))
+                return
+            end
+        end
+
+        if destPos.Y < HubConfig.MinWaterFloorY and not HubState.Flags.SeaBeastRace then
+            destPos = Vector3.new(destPos.X, HubConfig.MinWaterFloorY, destPos.Z)
+            targetCFrame = CFrame.new(destPos) * (targetCFrame - targetCFrame.Position)
+        end
+    end
+
+    HubState.FlightPhaseText = "Tiếp cận mục tiêu"
+    RunTweenStep(hrp, targetCFrame)
 end
 
 -- ============================================================================
--- 3. TRANG BỊ VŨ KHÍ / FRUIT (DRAGON) & TẤN CÔNG M1
+-- 4. TRANG BỊ VŨ KHÍ / FRUIT (DRAGON) & TẤN CÔNG M1 TÂM MÀN HÌNH ĐỘNG
 -- ============================================================================
 local function EquipSelectedWeapon(): Tool?
     local char = LocalPlayer.Character
@@ -240,17 +358,21 @@ local function TriggerSingleM1(tool: Tool?, target: Model)
         pcall(function() tool:Activate() end)
     end
 
+    -- Tính tâm màn hình động theo độ phân giải thực tế của điện thoại
+    local cam = workspace.CurrentCamera
+    local center = if cam then cam.ViewportSize / 2 else Vector2.new(400, 200)
+
     if VirtualUser then
         pcall(function()
             VirtualUser:CaptureController()
-            VirtualUser:ClickButton1(Vector2.new(960, 540))
+            VirtualUser:ClickButton1(center)
         end)
     end
 
     if VirtualInputManager then
         pcall(function()
-            VirtualInputManager:SendMouseButtonEvent(0, 0, 0, true, game, 1)
-            VirtualInputManager:SendMouseButtonEvent(0, 0, 0, false, game, 1)
+            VirtualInputManager:SendMouseButtonEvent(center.X, center.Y, 0, true, game, 1)
+            VirtualInputManager:SendMouseButtonEvent(center.X, center.Y, 0, false, game, 1)
         end)
     end
 
@@ -277,7 +399,7 @@ local function PerformAttack(target: Model)
     end
 end
 
-local function GetTargetMob(nameFilter: string?, onlyBoss: boolean): Model?
+local function GetStrictLevelMob(exactMobName: string?, onlyBoss: boolean): Model?
     local char = LocalPlayer.Character
     local hrp = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
     if not hrp then return nil end
@@ -289,7 +411,9 @@ local function GetTargetMob(nameFilter: string?, onlyBoss: boolean): Model?
             if monsterRoot:FindFirstChild("Boss") then table.insert(searchFolders, monsterRoot.Boss) end
         else
             if monsterRoot:FindFirstChild("Mon") then table.insert(searchFolders, monsterRoot.Mon) end
-            if monsterRoot:FindFirstChild("Boss") then table.insert(searchFolders, monsterRoot.Boss) end
+            if not exactMobName and monsterRoot:FindFirstChild("Boss") then
+                table.insert(searchFolders, monsterRoot.Boss)
+            end
         end
     end
     if workspace:FindFirstChild("Enemies") then
@@ -304,8 +428,14 @@ local function GetTargetMob(nameFilter: string?, onlyBoss: boolean): Model?
             if mob:IsA("Model") then
                 local mHum = mob:FindFirstChildOfClass("Humanoid")
                 local mHrp = mob:FindFirstChild("HumanoidRootPart") :: BasePart?
+                local isBossAttr = mob:GetAttribute("IsBoss") == true
+
                 if mHum and mHrp and mHum.Health > 0 then
-                    local okName = (not nameFilter) or string.find(mob.Name, nameFilter, 1, true) ~= nil
+                    if not onlyBoss and isBossAttr and exactMobName then
+                        continue
+                    end
+
+                    local okName = (not exactMobName) or IsExactMobMatch(mob.Name, exactMobName)
                     if okName then
                         local d = (hrp.Position - mHrp.Position).Magnitude
                         if d < shortest then
@@ -321,35 +451,44 @@ local function GetTargetMob(nameFilter: string?, onlyBoss: boolean): Model?
 end
 
 -- ============================================================================
--- 4. TỰ NHẬN NHIỆM VỤ THEO LEVEL
+-- 5. HỆ THỐNG NHẬN NHIỆM VỤ ĐA GIAO THỨC (CHỐNG KẸT SOFT-LOCK)
 -- ============================================================================
 local function FindQuestNPC(questEntry: QuestEntry): Model?
-    local npcFolders = {
-        workspace:FindFirstChild("QuestNPCs"),
-        workspace:FindFirstChild("NPC"),
-        workspace:FindFirstChild("NPCs"),
-    }
+    local searchRoots: { Instance } = {}
+    for _, folderName in ipairs({ "QuestNPCs", "NPC", "NPCs" }) do
+        local f = workspace:FindFirstChild(folderName)
+        if f then table.insert(searchRoots, f) end
+    end
 
-    for _, folder in ipairs(npcFolders) do
-        if folder then
-            local exact = folder:FindFirstChild(questEntry.NPCName)
-            if exact and exact:IsA("Model") then return exact end
+    local levelTag = "lv. " .. tostring(questEntry.MinLevel)
+    local levelTagAlt = "lv." .. tostring(questEntry.MinLevel)
+    local normMob = NormalizeMobName(questEntry.MobName)
+
+    for _, root in ipairs(searchRoots) do
+        local exact = root:FindFirstChild(questEntry.NPCName)
+        if exact and exact:IsA("Model") then return exact end
+
+        for _, npc in ipairs(root:GetChildren()) do
+            if npc:IsA("Model") then
+                local qAttr = tostring(npc:GetAttribute("QuestName") or "")
+                local combined = string.lower(npc.Name .. " " .. qAttr)
+                if string.find(combined, levelTag, 1, true)
+                    or string.find(combined, levelTagAlt, 1, true)
+                    or NormalizeMobName(npc.Name) == normMob
+                    or string.find(combined, normMob, 1, true) then
+                    return npc
+                end
+            end
         end
     end
 
-    for _, folder in ipairs(npcFolders) do
-        if folder then
-            for _, npc in ipairs(folder:GetChildren()) do
-                if npc:IsA("Model") then
-                    local qAttr = npc:GetAttribute("QuestName")
-                    if (typeof(qAttr) == "string" and string.find(qAttr, questEntry.MobName, 1, true))
-                        or string.find(npc.Name, questEntry.MobName, 1, true) then
-                        return npc
-                    end
-                end
+    for _, obj in ipairs(workspace:GetChildren()) do
+        if obj:IsA("Model") and obj ~= LocalPlayer.Character then
+            local lowerObj = string.lower(obj.Name)
+            if (string.find(lowerObj, "quest", 1, true) or string.find(lowerObj, "giver", 1, true))
+                and (string.find(lowerObj, levelTag, 1, true) or string.find(lowerObj, normMob, 1, true)) then
+                return obj
             end
-            local fallbackNpc = folder:FindFirstChild("QuestGiver_5") or folder:FindFirstChildWhichIsA("Model")
-            if fallbackNpc then return fallbackNpc end
         end
     end
 
@@ -357,29 +496,121 @@ local function FindQuestNPC(questEntry: QuestEntry): Model?
 end
 
 local function HasActiveMatchingQuest(questEntry: QuestEntry): boolean
-    local questGui = PlayerGui:FindFirstChild("QuestGui") :: ScreenGui?
-    if questGui and questGui.Enabled then
-        local label = questGui:FindFirstChild("QuestLabel", true) :: TextLabel?
-        if label and string.find(label.Text, questEntry.MobName, 1, true) then
-            return true
-        end
-        local cancelRemote = GetRemote("QuestRemote")
-        if cancelRemote then
-            cancelRemote:FireServer("CancelQuest")
+    local normMob = NormalizeMobName(questEntry.MobName)
+    -- Xử lý trường hợp tên số nhiều trong UI (ví dụ: "desert thief" -> "desert thie")
+    local stemMob = if #normMob > 4 then string.sub(normMob, 1, #normMob - 1) else normMob
+
+    for _, gui in ipairs(PlayerGui:GetChildren()) do
+        if gui:IsA("ScreenGui") and gui.Enabled and gui.Name ~= "WukongHub_UI" then
+            local lowerGuiName = string.lower(gui.Name)
+            for _, desc in ipairs(gui:GetDescendants()) do
+                if desc:IsA("TextLabel") and desc.Visible and desc.Text ~= "" then
+                    local lowerText = string.lower(desc.Text)
+                    local isQuestContext = string.find(lowerGuiName, "quest", 1, true) ~= nil
+                        or string.find(lowerText, "quest", 1, true) ~= nil
+                        or string.find(lowerText, "nhiệm vụ", 1, true) ~= nil
+                        or string.find(lowerText, "defeat", 1, true) ~= nil
+                        or string.find(lowerText, "%d+%s*/%s*%d+") ~= nil
+
+                    if isQuestContext and (string.find(lowerText, normMob, 1, true) or string.find(lowerText, stemMob, 1, true)) then
+                        return true
+                    end
+                end
+            end
         end
     end
+
+    local questValFolder = LocalPlayer:FindFirstChild("Quest") or LocalPlayer:FindFirstChild("QuestData")
+    if questValFolder then
+        for _, v in ipairs(questValFolder:GetDescendants()) do
+            if v:IsA("StringValue") then
+                local lowVal = string.lower(v.Value)
+                if string.find(lowVal, normMob, 1, true) or string.find(lowVal, stemMob, 1, true) then
+                    return true
+                end
+            end
+        end
+    end
+
     return false
 end
 
-local lastQuestTick = 0
-local function ProcessAutoQuest(): (boolean, string)
-    local chosen = GetQuestForCurrentLevel()
+local function InvokeExecutorHelper(fnName: string, arg: any)
+    local env: any = getfenv()
+    if type(env[fnName]) == "function" then
+        pcall(function() env[fnName](arg) end)
+        return
+    end
+    if type(env.getgenv) == "function" then
+        local ok, g = pcall(env.getgenv)
+        if ok and type(g) == "table" and type(g[fnName]) == "function" then
+            pcall(function() g[fnName](arg) end)
+        end
+    end
+end
 
-    if HasActiveMatchingQuest(chosen) then
-        return true, chosen.MobName
+local function TriggerAcceptQuest(npc: Model, questEntry: QuestEntry)
+    for _, obj in ipairs(ReplicatedStorage:GetDescendants()) do
+        if obj:IsA("RemoteEvent") then
+            local lowerName = string.lower(obj.Name)
+            if string.find(lowerName, "quest", 1, true) or string.find(lowerName, "mission", 1, true) then
+                pcall(function() obj:FireServer("AcceptQuest", questEntry.QuestName) end)
+                pcall(function() obj:FireServer(questEntry.QuestName) end)
+            end
+        elseif obj:IsA("RemoteFunction") then
+            local lowerName = string.lower(obj.Name)
+            if string.find(lowerName, "quest", 1, true) or string.find(lowerName, "mission", 1, true) then
+                task.spawn(function()
+                    pcall(function() (obj :: RemoteFunction):InvokeServer("AcceptQuest", questEntry.QuestName) end)
+                end)
+            end
+        end
     end
 
+    local prompt = npc:FindFirstChildWhichIsA("ProximityPrompt", true)
+    if prompt then
+        InvokeExecutorHelper("fireproximityprompt", prompt)
+    end
+
+    local clickDet = npc:FindFirstChildWhichIsA("ClickDetector", true)
+    if clickDet then
+        InvokeExecutorHelper("fireclickdetector", clickDet)
+    end
+
+    for _, gui in ipairs(PlayerGui:GetDescendants()) do
+        if gui:IsA("TextButton") and gui.Visible then
+            local btnText = TrimString(string.lower(gui.Text))
+            if btnText == "accept" or btnText == "yes" or btnText == "confirm" or btnText == "nhận" then
+                InvokeExecutorHelper("firesignal", gui.MouseButton1Click)
+            end
+        end
+    end
+end
+
+local lastQuestTick = 0
+local function ProcessAutoQuest(): (boolean, string, Model?)
+    local chosen = GetQuestForCurrentLevel()
     local npc = FindQuestNPC(chosen)
+
+    if HasActiveMatchingQuest(chosen) then
+        HubState.QuestAttemptCount = 0
+        return true, chosen.MobName, npc
+    end
+
+    if HubState.LastAcceptedQuestName ~= "" and HubState.LastAcceptedQuestName ~= chosen.QuestName then
+        local qRem = GetRemote("QuestRemote")
+        if qRem then
+            pcall(function() qRem:FireServer("CancelQuest") end)
+        end
+        HubState.LastAcceptedQuestName = ""
+        HubState.QuestAttemptCount = 0
+    end
+
+    -- Nếu đã thử nhận 4 lần tại NPC nhưng game không mở Quest (ví dụ vượt cấp map thử nghiệm) -> bỏ qua nhận Quest để tiếp tục Farm
+    if HubState.QuestAttemptCount >= 4 then
+        return true, chosen.MobName, npc
+    end
+
     if npc then
         local npcPart = npc.PrimaryPart or npc:FindFirstChild("HumanoidRootPart") :: BasePart? or npc:FindFirstChildWhichIsA("BasePart")
         local char = LocalPlayer.Character
@@ -387,31 +618,71 @@ local function ProcessAutoQuest(): (boolean, string)
 
         if npcPart and hrp then
             local dist = (hrp.Position - npcPart.Position).Magnitude
-            if dist > 12 then
-                SmoothMoveTo(npcPart.CFrame * CFrame.new(0, 0, -4))
-                return false, chosen.MobName
+            if dist > 10 then
+                SmoothMoveTo(npcPart.CFrame * CFrame.new(0, 2, -5), true)
+                return false, chosen.MobName, npc
             else
-                if tick() - lastQuestTick >= 0.75 then
+                if tick() - lastQuestTick >= 0.8 then
                     lastQuestTick = tick()
-                    local questRemote = GetRemote("QuestRemote")
-                    if questRemote then
-                        questRemote:FireServer("AcceptQuest", chosen.QuestName)
-                    end
-                    local prompt = npc:FindFirstChildWhichIsA("ProximityPrompt", true)
-                    if prompt and typeof((getgenv and (getgenv() :: any).fireproximityprompt) or fireproximityprompt) == "function" then
-                        pcall(function() (fireproximityprompt :: any)(prompt) end)
-                    end
+                    HubState.LastAcceptedQuestName = chosen.QuestName
+                    HubState.QuestAttemptCount += 1
+                    TriggerAcceptQuest(npc, chosen)
                 end
-                return false, chosen.MobName
+                return false, chosen.MobName, npc
             end
         end
     end
 
-    return true, chosen.MobName
+    return true, chosen.MobName, nil
 end
 
 -- ============================================================================
--- 5. TÍNH NĂNG MỚI [1]: TỰ NHẬP FULL 17 CODE
+-- 6. AUTO FARM LEVEL (KHÓA BÃI LEVEL & GIỮ KHOẢNG CÁCH AN TOÀN)
+-- ============================================================================
+local function GetSafeHoverCFrame(targetPart: BasePart, hoverHeight: number): CFrame
+    local hoverPos = targetPart.Position + Vector3.new(0, hoverHeight, 0)
+    return CFrame.lookAt(hoverPos, targetPart.Position)
+end
+
+local function StepAutoFarmLevel()
+    local chosen = GetQuestForCurrentLevel()
+    local targetMobName = chosen.MobName
+    local campNpc: Model? = nil
+
+    if HubState.Flags.AutoQuest then
+        local questReady, mobName, foundNpc = ProcessAutoQuest()
+        campNpc = foundNpc
+        if not questReady then return end
+        targetMobName = mobName
+    else
+        campNpc = FindQuestNPC(chosen)
+    end
+
+    local mob = GetStrictLevelMob(targetMobName, false)
+    if mob then
+        local mHrp = mob:FindFirstChild("HumanoidRootPart") :: BasePart?
+        if mHrp then
+            local safeCFrame = GetSafeHoverCFrame(mHrp, HubState.SafeHoverHeight)
+            SmoothMoveTo(safeCFrame, true)
+
+            local char = LocalPlayer.Character
+            local hrp = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+            if hrp and (hrp.Position - safeCFrame.Position).Magnitude <= 14 then
+                PerformAttack(mob)
+            end
+        end
+    else
+        if campNpc then
+            local anchorPart = campNpc.PrimaryPart or campNpc:FindFirstChild("HumanoidRootPart") :: BasePart? or campNpc:FindFirstChildWhichIsA("BasePart")
+            if anchorPart then
+                SmoothMoveTo(CFrame.new(anchorPart.Position + Vector3.new(0, HubState.SafeHoverHeight + 4, 0)), true)
+            end
+        end
+    end
+end
+
+-- ============================================================================
+-- 7. TỰ NHẬP FULL 17 CODE & SIÊU FIX LAG (BẢO VỆ VẬT PHẨM & QUÁI)
 -- ============================================================================
 local function FindCodeRemotes(): { Instance }
     local found: { Instance } = {}
@@ -450,7 +721,6 @@ local function RunAutoRedeemFullCodes()
         for idx, codeStr in ipairs(HubConfig.PromoCodes) do
             HubState.CodeStatusText = string.format("Đang nhập (%d/%d): %s", idx, total, codeStr)
 
-            -- 1. Gửi qua tất cả các Remote xử lý Code tìm thấy trong game
             for _, rem in ipairs(remotes) do
                 if rem:IsA("RemoteEvent") then
                     pcall(function() rem:FireServer(codeStr) end)
@@ -461,7 +731,6 @@ local function RunAutoRedeemFullCodes()
                 end
             end
 
-            -- 2. Nếu game dùng giao diện nhập Code trực tiếp trên màn hình
             if codeBox and codeBox.Parent then
                 pcall(function()
                     codeBox.Text = codeStr
@@ -479,17 +748,17 @@ local function RunAutoRedeemFullCodes()
     end)
 end
 
--- ============================================================================
--- 6. TÍNH NĂNG MỚI [2]: SIÊU FIX LAG (BẢO VỆ VÙNG FARM & COLLISION)
--- ============================================================================
 local function IsProtectedGameplayEntity(inst: Instance): boolean
-    -- Giữ nguyên nhân vật người chơi
     local char = LocalPlayer.Character
     if char and (inst == char or inst:IsDescendantOf(char)) then
         return true
     end
 
-    -- Giữ nguyên toàn bộ thư mục phục vụ Auto Farm, Quest, Boss, Dungeon, Sea Event
+    -- Không ẩn các Tool hoặc Trái ác quỷ rơi trên bản đồ
+    if inst:IsA("Tool") or inst:FindFirstAncestorOfClass("Tool") then
+        return true
+    end
+
     local protectedRoots = {
         workspace:FindFirstChild("Monster"),
         workspace:FindFirstChild("Enemies"),
@@ -508,7 +777,6 @@ local function IsProtectedGameplayEntity(inst: Instance): boolean
         end
     end
 
-    -- Giữ nguyên các bộ phận cốt lõi của Humanoid khác
     if inst.Name == "HumanoidRootPart" or inst:IsA("Humanoid") then
         return true
     end
@@ -519,32 +787,26 @@ end
 local function OptimizeSingleInstance(inst: Instance)
     if IsProtectedGameplayEntity(inst) then return end
 
-    -- Tắt toàn bộ hiệu ứng hạt, tia lửa, vệt sáng (không xóa để tránh lỗi nil reference từ script game)
     if inst:IsA("ParticleEmitter") or inst:IsA("Trail") or inst:IsA("Smoke")
         or inst:IsA("Fire") or inst:IsA("Sparkles") or inst:IsA("Beam") then
         (inst :: any).Enabled = false
         return
     end
 
-    -- Ẩn toàn bộ hình dán bề mặt & vân nổi
     if inst:IsA("Decal") or inst:IsA("Texture") then
         inst.Transparency = 1
         return
     end
 
-    -- Tắt nguồn sáng phụ trên map
     if inst:IsA("Light") then
         inst.Enabled = false
         return
     end
 
-    -- Tối ưu vật thể 3D trên bản đồ nhưng giữ nguyên sàn va chạm (CanCollide = true)
     if inst:IsA("BasePart") then
         inst.Material = Enum.Material.SmoothPlastic
         inst.CastShadow = false
         inst.Reflectance = 0
-
-        -- Các chi tiết trang trí không có va chạm (cây cỏ, hiệu ứng kỹ năng rơi ra...) -> ẩn hoàn toàn
         if not inst.CanCollide and inst.Name ~= "Baseplate" then
             inst.Transparency = 1
         end
@@ -556,19 +818,15 @@ local function EnableSuperFixLag()
     HubState.Flags.FixLag = true
     HubState.FixLagStatusText = "Đang dọn hiệu ứng & tối ưu FPS..."
 
-    -- 1. Tắt hiệu ứng ánh sáng, sương mù, đổ bóng toàn cục
     pcall(function()
         Lighting.GlobalShadows = false
         Lighting.FogEnd = 9e9
         Lighting.Brightness = 1
         for _, eff in ipairs(Lighting:GetChildren()) do
-            if eff:IsA("PostEffect") then
-                eff.Enabled = false
-            end
+            if eff:IsA("PostEffect") then eff.Enabled = false end
         end
     end)
 
-    -- 2. Tắt sóng nước & cỏ trang trí của Terrain
     pcall(function()
         local terrain = workspace:FindFirstChildOfClass("Terrain")
         if terrain then
@@ -580,20 +838,16 @@ local function EnableSuperFixLag()
         end
     end)
 
-    -- 3. Quét toàn bộ chi tiết thừa trong Workspace theo từng lô nhỏ để không đứng máy khi bật
     task.spawn(function()
         local allObjects = workspace:GetDescendants()
         local total = #allObjects
         for i, obj in ipairs(allObjects) do
             OptimizeSingleInstance(obj)
-            if i % 350 == 0 then
-                task.wait()
-            end
+            if i % 350 == 0 then task.wait() end
         end
         HubState.FixLagStatusText = string.format("Đã tối ưu %d đối tượng (Farm an toàn)", total)
     end)
 
-    -- 4. Tự động triệt tiêu các hiệu ứng kỹ năng mới sinh ra trong lúc Farm
     if not fixLagConnection then
         fixLagConnection = workspace.DescendantAdded:Connect(function(newObj)
             if HubState.Flags.FixLag then
@@ -605,48 +859,26 @@ local function EnableSuperFixLag()
 end
 
 -- ============================================================================
--- 7. CÁC VÒNG LẶP FARM, BOSS, DUNGEON, SEA & SINGLE-STAT
+-- 8. CÁC TÍNH NĂNG BOSS, DUNGEON, SEA & SINGLE-STAT
 -- ============================================================================
-local function StepAutoFarmLevel()
-    if not HubState.Flags.AutoFarmLevel or HubState.Flags.AutoBoss then return end
-
-    local targetMobName: string? = nil
-    if HubState.Flags.AutoQuest then
-        local questReady, mobName = ProcessAutoQuest()
-        if not questReady then return end
-        targetMobName = mobName
-    end
-
-    local mob = GetTargetMob(targetMobName, false) or GetTargetMob(nil, false)
-    if mob then
-        local mHrp = mob:FindFirstChild("HumanoidRootPart") :: BasePart?
-        if mHrp then
-            SmoothMoveTo(mHrp.CFrame * HubConfig.FarmOffset)
-            PerformAttack(mob)
-        end
-    end
-end
-
 local function StepAutoDungeon()
-    if not HubState.Flags.AutoDungeon then return end
     local dungeonFolder = workspace:FindFirstChild("Dungeon")
     if not dungeonFolder then return end
     local portal = dungeonFolder:FindFirstChild("NextPortal") :: BasePart?
     if portal then
-        SmoothMoveTo(portal.CFrame + Vector3.new(0, 3, 0))
+        SmoothMoveTo(portal.CFrame + Vector3.new(0, 3, 0), false)
     end
 end
 
 local lastEventTick = 0
 local function StepAutoEvents()
-    if not HubState.Flags.AutoEvents then return end
     local eventsFolder = workspace:FindFirstChild("Events")
     if not eventsFolder then return end
 
     for _, ev in ipairs(eventsFolder:GetChildren()) do
         local part = if ev:IsA("BasePart") then ev else ev:FindFirstChildWhichIsA("BasePart")
         if part then
-            SmoothMoveTo(part.CFrame + Vector3.new(0, 3, 0))
+            SmoothMoveTo(part.CFrame + Vector3.new(0, 4, 0), true)
             if tick() - lastEventTick >= 1.5 then
                 lastEventTick = tick()
                 local eventRemote = GetRemote("CollectEvent")
@@ -658,22 +890,50 @@ local function StepAutoEvents()
 end
 
 local function StepAutoBoss()
-    if not HubState.Flags.AutoBoss then return end
-    local boss = GetTargetMob(nil, true)
+    local boss = GetStrictLevelMob(nil, true)
     if boss then
         local bHrp = boss:FindFirstChild("HumanoidRootPart") :: BasePart?
         if bHrp then
-            local angle = tick() * 3
-            local orbit = CFrame.new(math.cos(angle) * 8, 7, math.sin(angle) * 8)
-            SmoothMoveTo(bHrp.CFrame * orbit)
-            PerformAttack(boss)
+            local angle = tick() * 2.5
+            local hoverPos = bHrp.Position + Vector3.new(math.cos(angle) * 14, HubState.SafeHoverHeight + 2, math.sin(angle) * 14)
+            local orbitCFrame = CFrame.lookAt(hoverPos, bHrp.Position)
+            SmoothMoveTo(orbitCFrame, true)
+
+            local char = LocalPlayer.Character
+            local hrp = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+            if hrp and (hrp.Position - hoverPos).Magnitude <= 16 then
+                PerformAttack(boss)
+            end
+        end
+    end
+end
+
+local function StepSeaBeastRace()
+    local seaFolder = workspace:FindFirstChild("SeaEvents")
+    local seaBeast = seaFolder and seaFolder:FindFirstChild("SeaBeast") :: Model?
+    if seaBeast then
+        local sbPart = seaBeast:FindFirstChild("HumanoidRootPart") :: BasePart?
+        if sbPart then
+            SmoothMoveTo(sbPart.CFrame * HubConfig.SeaBeastOffset, false)
+            PerformAttack(seaBeast)
         end
     end
 end
 
 local function StepAutoSkills()
     if not HubState.Flags.AutoSkills then return end
-    local target = GetTargetMob(nil, false)
+    local target: Model? = nil
+
+    if HubState.Flags.SeaBeastRace then
+        local seaFolder = workspace:FindFirstChild("SeaEvents")
+        target = seaFolder and seaFolder:FindFirstChild("SeaBeast") :: Model?
+    elseif HubState.Flags.AutoBoss then
+        target = GetStrictLevelMob(nil, true)
+    else
+        local chosen = GetQuestForCurrentLevel()
+        target = GetStrictLevelMob(chosen.MobName, false)
+    end
+
     if not target then return end
 
     local char = LocalPlayer.Character
@@ -681,7 +941,7 @@ local function StepAutoSkills()
     local tHrp = target:FindFirstChild("HumanoidRootPart") :: BasePart?
     if not hrp or not tHrp then return end
 
-    if (hrp.Position - tHrp.Position).Magnitude <= 40 then
+    if (hrp.Position - tHrp.Position).Magnitude <= 45 then
         local skillRemote = GetRemote("UseSkill")
         local now = tick()
         for _, key in ipairs(HubConfig.SkillKeys) do
@@ -719,25 +979,12 @@ local function TriggerUnlockSea()
     if seaRemote then seaRemote:FireServer(GetCurrentLevel()) end
     local seaPortal = workspace:FindFirstChild("SeaPortal") :: BasePart?
     if seaPortal then
-        SmoothMoveTo(seaPortal.CFrame + Vector3.new(0, 4, 0))
-    end
-end
-
-local function StepSeaBeastRace()
-    if not HubState.Flags.SeaBeastRace then return end
-    local seaFolder = workspace:FindFirstChild("SeaEvents")
-    local seaBeast = seaFolder and seaFolder:FindFirstChild("SeaBeast") :: Model?
-    if seaBeast then
-        local sbPart = seaBeast:FindFirstChild("HumanoidRootPart") :: BasePart?
-        if sbPart then
-            SmoothMoveTo(sbPart.CFrame * HubConfig.SeaBeastOffset)
-            PerformAttack(seaBeast)
-        end
+        SmoothMoveTo(seaPortal.CFrame + Vector3.new(0, 4, 0), true)
     end
 end
 
 -- ============================================================================
--- 8. GIAO DIỆN NGANG RỘNG TỐI ƯU ĐIỆN THOẠI (520 x 275) - 4 TABS
+-- 9. GIAO DIỆN NGANG RỘNG TỐI ƯU ĐIỆN THOẠI (520 x 275)
 -- ============================================================================
 local function MakeDraggable(frame: Frame, handle: GuiObject)
     local dragging = false
@@ -792,7 +1039,6 @@ local function BuildHubUI()
     pillStroke.Color = Color3.fromRGB(235, 180, 45)
     pillStroke.Thickness = 1.5
 
-    -- --- KHUNG XÁC THỰC KEY ---
     local keyFrame = Instance.new("Frame")
     keyFrame.Size = UDim2.new(0, 340, 0, 165)
     keyFrame.Position = UDim2.new(0.5, -170, 0.5, -82)
@@ -846,7 +1092,6 @@ local function BuildHubUI()
     verifyBtn.Parent = keyFrame
     Instance.new("UICorner", verifyBtn).CornerRadius = UDim.new(0, 6)
 
-    -- --- KHUNG MENU NGANG RỘNG (520 x 275) ---
     local mainFrame = Instance.new("Frame")
     mainFrame.Name = "MainLandscapeFrame"
     mainFrame.Size = UDim2.new(0, 520, 0, 275)
@@ -869,7 +1114,7 @@ local function BuildHubUI()
     hubTitle.Size = UDim2.new(0.75, 0, 1, 0)
     hubTitle.Position = UDim2.new(0.03, 0, 0, 0)
     hubTitle.BackgroundTransparency = 1
-    hubTitle.Text = "WUKONG HUB | King Legacy (Mobile)"
+    hubTitle.Text = "WUKONG HUB | King Legacy (Safe Mobile)"
     hubTitle.TextColor3 = Color3.fromRGB(235, 180, 45)
     hubTitle.TextXAlignment = Enum.TextXAlignment.Left
     hubTitle.Font = Enum.Font.GothamBold
@@ -972,18 +1217,18 @@ local function BuildHubUI()
         btn.BackgroundColor3 = if HubState.Flags[flagKey] then Color3.fromRGB(220, 165, 35) else Color3.fromRGB(36, 36, 46)
         btn.TextColor3 = if HubState.Flags[flagKey] then Color3.fromRGB(18, 18, 22) else Color3.fromRGB(230, 230, 235)
         btn.Font = Enum.Font.GothamSemibold
-        btn.TextSize = 12
+        btn.TextSize = 11
         btn.TextWrapped = true
-        btn.Text = labelText .. (if HubState.Flags[flagKey] then "\n[BẬT]" else "\n[TẮT]")
+        btn.Text = labelText .. (if HubState.Flags[flagKey] then " [BẬT]" else " [TẮT]")
         btn.Parent = parent
         Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 7)
 
         btn.MouseButton1Click:Connect(function()
             if onTrigger then
                 onTrigger()
-                btn.Text = labelText .. "\n[ĐÃ KÍCH HOẠT]"
+                btn.Text = labelText .. " [OK]"
                 task.delay(1.2, function()
-                    if btn.Parent then btn.Text = labelText .. "\n[SẴN SÀNG]" end
+                    if btn.Parent then btn.Text = labelText .. " [SẴN SÀNG]" end
                 end)
                 return
             end
@@ -993,38 +1238,43 @@ local function BuildHubUI()
             if newState then
                 btn.BackgroundColor3 = Color3.fromRGB(220, 165, 35)
                 btn.TextColor3 = Color3.fromRGB(18, 18, 22)
-                btn.Text = labelText .. "\n[BẬT]"
+                btn.Text = labelText .. " [BẬT]"
             else
                 btn.BackgroundColor3 = Color3.fromRGB(36, 36, 46)
                 btn.TextColor3 = Color3.fromRGB(230, 230, 235)
-                btn.Text = labelText .. "\n[TẮT]"
+                btn.Text = labelText .. " [TẮT]"
+                -- Dừng bay ngay lập tức nếu người dùng tắt tính năng di chuyển
+                if flagKey == "AutoFarmLevel" or flagKey == "AutoBoss" or flagKey == "AutoDungeon" or flagKey == "AutoEvents" or flagKey == "SeaBeastRace" then
+                    StopAllFlight()
+                end
             end
         end)
     end
 
-    -- --- TAB 1: FARM & TỰ NHẬN NHIỆM VỤ THEO LEVEL ---
+    -- --- TAB 1: FARM, AUTO QUEST LEVEL, NÉ BIỂN & KHOẢNG CÁCH AN TOÀN ---
     local questLiveBar = Instance.new("TextLabel")
     questLiveBar.Size = UDim2.new(1, 0, 0, 22)
     questLiveBar.BackgroundColor3 = Color3.fromRGB(28, 28, 36)
     questLiveBar.TextColor3 = Color3.fromRGB(130, 235, 165)
     questLiveBar.Font = Enum.Font.GothamSemibold
     questLiveBar.TextSize = 11
-    questLiveBar.Text = "Lv. 1 | NV mục tiêu: Soldier [Lv. 1]"
+    questLiveBar.Text = "Lv.1 | Soldier [Lv. 1] | Chờ lệnh"
     questLiveBar.Parent = farmPage
     Instance.new("UICorner", questLiveBar).CornerRadius = UDim.new(0, 5)
 
     local farmGridHolder = Instance.new("Frame")
-    farmGridHolder.Size = UDim2.new(1, 0, 1, -28)
-    farmGridHolder.Position = UDim2.new(0, 0, 0, 28)
+    farmGridHolder.Size = UDim2.new(1, 0, 1, -26)
+    farmGridHolder.Position = UDim2.new(0, 0, 0, 26)
     farmGridHolder.BackgroundTransparency = 1
     farmGridHolder.Parent = farmPage
 
     local farmGrid = Instance.new("UIGridLayout", farmGridHolder)
-    farmGrid.CellSize = UDim2.new(0.485, 0, 0, 58)
-    farmGrid.CellPadding = UDim2.new(0.03, 0, 0, 6)
+    farmGrid.CellSize = UDim2.new(0.485, 0, 0, 46)
+    farmGrid.CellPadding = UDim2.new(0.03, 0, 0, 5)
 
     CreateGridToggle(farmGridHolder, "Auto Farm Level", "AutoFarmLevel")
-    CreateGridToggle(farmGridHolder, "Auto Quest (NV Level)", "AutoQuest")
+    CreateGridToggle(farmGridHolder, "Auto Quest (NV)", "AutoQuest")
+    CreateGridToggle(farmGridHolder, "Né Biển (Bay Cao)", "AvoidSea")
     CreateGridToggle(farmGridHolder, "Double Hit (M1 x2)", "DoubleHit")
     CreateGridToggle(farmGridHolder, "Auto Boss Farm", "AutoBoss")
     CreateGridToggle(farmGridHolder, "Auto Skills (Z-B)", "AutoSkills")
@@ -1033,15 +1283,31 @@ local function BuildHubUI()
     weaponModeBtn.BackgroundColor3 = Color3.fromRGB(48, 52, 68)
     weaponModeBtn.TextColor3 = Color3.fromRGB(235, 180, 45)
     weaponModeBtn.Font = Enum.Font.GothamBold
-    weaponModeBtn.TextSize = 12
+    weaponModeBtn.TextSize = 11
     weaponModeBtn.TextWrapped = true
-    weaponModeBtn.Text = "Vũ khí: " .. HubConfig.WeaponModes[HubState.WeaponModeIndex] .. "\n(Bấm để đổi)"
+    weaponModeBtn.Text = "Vũ khí: " .. HubConfig.WeaponModes[HubState.WeaponModeIndex]
     weaponModeBtn.Parent = farmGridHolder
     Instance.new("UICorner", weaponModeBtn).CornerRadius = UDim.new(0, 7)
 
     weaponModeBtn.MouseButton1Click:Connect(function()
         HubState.WeaponModeIndex = (HubState.WeaponModeIndex % #HubConfig.WeaponModes) + 1
-        weaponModeBtn.Text = "Vũ khí: " .. HubConfig.WeaponModes[HubState.WeaponModeIndex] .. "\n(Bấm để đổi)"
+        weaponModeBtn.Text = "Vũ khí: " .. HubConfig.WeaponModes[HubState.WeaponModeIndex]
+    end)
+
+    local safeDistBtn = Instance.new("TextButton")
+    safeDistBtn.BackgroundColor3 = Color3.fromRGB(48, 52, 68)
+    safeDistBtn.TextColor3 = Color3.fromRGB(130, 225, 255)
+    safeDistBtn.Font = Enum.Font.GothamBold
+    safeDistBtn.TextSize = 11
+    safeDistBtn.TextWrapped = true
+    safeDistBtn.Text = "Cao an toàn: " .. tostring(HubState.SafeHoverHeight) .. " st"
+    safeDistBtn.Parent = farmGridHolder
+    Instance.new("UICorner", safeDistBtn).CornerRadius = UDim.new(0, 7)
+
+    safeDistBtn.MouseButton1Click:Connect(function()
+        HubState.HoverPresetIndex = (HubState.HoverPresetIndex % #HubConfig.HoverPresets) + 1
+        HubState.SafeHoverHeight = HubConfig.HoverPresets[HubState.HoverPresetIndex]
+        safeDistBtn.Text = "Cao an toàn: " .. tostring(HubState.SafeHoverHeight) .. " st"
     end)
 
     -- --- TAB 2: NÂNG STAT VÀO 1 CHỈ SỐ CỤ THỂ ---
@@ -1245,14 +1511,13 @@ local function BuildHubUI()
         end
     end)
 
-    -- Cập nhật thông tin trực tiếp trên các Tab
     table.insert(HubState.Connections, RunService.RenderStepped:Connect(function()
         if farmPage.Visible then
             local lvl = GetCurrentLevel()
             local q = GetQuestForCurrentLevel()
             local activeFlag = HasActiveMatchingQuest(q)
             local statusStr = if activeFlag then "Đang làm" else "Chờ nhận"
-            questLiveBar.Text = string.format("Lv.%d | %s (%s)", lvl, q.QuestName, statusStr)
+            questLiveBar.Text = string.format("Lv.%d | %s (%s) | %s", lvl, q.QuestName, statusStr, HubState.FlightPhaseText)
         end
         if statsPage.Visible then
             local pStats = LocalPlayer:FindFirstChild("PlayerStats")
@@ -1272,9 +1537,8 @@ local function BuildHubUI()
         end
     end))
 
-    -- --- XỬ LÝ KEY & ẨN/HIỆN MENU ---
     verifyBtn.MouseButton1Click:Connect(function()
-        if keyInput.Text == HubConfig.ValidKey then
+        if TrimString(keyInput.Text) == HubConfig.ValidKey then
             HubState.Unlocked = true
             statusLabel.TextColor3 = Color3.fromRGB(80, 220, 120)
             statusLabel.Text = "Xác thực thành công!"
@@ -1301,24 +1565,37 @@ local function BuildHubUI()
 
     closeBtn.MouseButton1Click:Connect(function()
         for k in pairs(HubState.Flags) do HubState.Flags[k] = false end
-        if activeTween then activeTween:Cancel() end
+        StopAllFlight()
         for _, conn in ipairs(HubState.Connections) do conn:Disconnect() end
         screenGui:Destroy()
     end)
 end
 
 -- ============================================================================
--- 9. VÒNG LẶP ĐIỀU PHỐI TRUNG TÂM
+-- 10. VÒNG LẶP ĐIỀU PHỐI TRUNG TÂM (PHÂN TẦNG ƯU TIÊN CHỐNG XUNG ĐỘT)
 -- ============================================================================
 BuildHubUI()
 
 table.insert(HubState.Connections, RunService.Heartbeat:Connect(function()
     if not HubState.Unlocked then return end
-    StepAutoBoss()
-    StepAutoFarmLevel()
-    StepAutoDungeon()
-    StepAutoEvents()
+
+    -- Phân tầng ưu tiên di chuyển: chỉ 1 luồng điều khiển vị trí nhân vật tại một thời điểm
+    if HubState.Flags.SeaBeastRace then
+        StepSeaBeastRace()
+    elseif HubState.Flags.AutoBoss then
+        StepAutoBoss()
+    elseif HubState.Flags.AutoDungeon then
+        StepAutoDungeon()
+    elseif HubState.Flags.AutoEvents then
+        StepAutoEvents()
+    elseif HubState.Flags.AutoFarmLevel then
+        StepAutoFarmLevel()
+    else
+        if isTweenPlaying then
+            StopAllFlight()
+        end
+    end
+
     StepAutoSkills()
     StepAutoStats()
-    StepSeaBeastRace()
 end))
