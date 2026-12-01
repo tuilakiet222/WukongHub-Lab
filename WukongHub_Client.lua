@@ -1,7 +1,7 @@
 --!strict
 --[[
     TÊN FILE: WukongHub_Client.lua
-    PHIÊN BẢN: Mobile Landscape + Auto Quest theo Level + Fix Fruit (Dragon) M1 + Single-Stat
+    PHIÊN BẢN: Mobile Landscape + Auto Quest Level + Fix Fruit M1 + Single-Stat + Auto Code + Safe Fix Lag
     KEY MẶC ĐỊNH: WUKONG-2026-KL
 ]]
 
@@ -10,6 +10,7 @@ local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Lighting = game:GetService("Lighting")
 
 local VirtualUser: any = nil
 pcall(function() VirtualUser = game:GetService("VirtualUser") end)
@@ -21,7 +22,7 @@ local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
 -- ============================================================================
--- 1. CẤU HÌNH & BẢNG NHIỆM VỤ THEO CẤP ĐỘ (KING LEGACY FULL PROGRESSION)
+-- 1. CẤU HÌNH, DANH SÁCH CODE & BẢNG NHIỆM VỤ KING LEGACY
 -- ============================================================================
 local HubConfig = {
     ValidKey = "WUKONG-2026-KL",
@@ -31,6 +32,25 @@ local HubConfig = {
     SkillKeys = { "Z", "X", "C", "V", "B" },
     StatList = { "Melee", "Defense", "Sword", "Fruit" },
     WeaponModes = { "Đang cầm", "Fruit", "Sword", "Melee" },
+    PromoCodes = {
+        "4BVISITS",
+        "HALLOWEENRESET",
+        "PITYSYSTEM",
+        "MYTHICALDRAGON",
+        "TRADE8SLOTS",
+        "LEGACYISLAND",
+        "MOBILEFIXED",
+        "<3LEEPUNGG",
+        "WELCOMETOKINGLEGACY",
+        "FREESTATSRESET",
+        "2MFAV",
+        "DragonColorRefund",
+        "DinoxLive",
+        "Peodiz",
+        "SKGames",
+        "RainbowDragon",
+        "UPDATE11PART1",
+    },
 }
 
 export type QuestEntry = {
@@ -42,28 +62,26 @@ export type QuestEntry = {
 }
 
 local QuestDatabase: { QuestEntry } = {
-    -- Sea 1: Starter Island -> Pirate Skull -> Desert -> Snow -> Marineford -> Sky -> Sabaody
-    { MinLevel = 1,    MaxLevel = 9,    QuestName = "Soldier [Lv. 1]",          MobName = "Soldier",         NPCName = "QuestGiver_1" },
-    { MinLevel = 10,   MaxLevel = 29,   QuestName = "Clown Pirate [Lv. 10]",    MobName = "Clown Pirate",    NPCName = "QuestGiver_2" },
-    { MinLevel = 30,   MaxLevel = 49,   QuestName = "Smoky [Lv. 30]",           MobName = "Smoky",           NPCName = "QuestGiver_3" },
-    { MinLevel = 50,   MaxLevel = 74,   QuestName = "Tashi [Lv. 50]",           MobName = "Tashi",           NPCName = "QuestGiver_4" },
-    { MinLevel = 75,   MaxLevel = 99,   QuestName = "Clown Swordman [Lv. 75]",  MobName = "Clown Swordman",  NPCName = "QuestGiver_5" },
-    { MinLevel = 100,  MaxLevel = 149,  QuestName = "The Clown [Lv. 100]",      MobName = "The Clown",       NPCName = "QuestGiver_6" },
-    { MinLevel = 150,  MaxLevel = 199,  QuestName = "Commander [Lv. 150]",      MobName = "Commander",       NPCName = "QuestGiver_7" },
-    { MinLevel = 200,  MaxLevel = 299,  QuestName = "Captain [Lv. 200]",        MobName = "Captain",         NPCName = "QuestGiver_8" },
-    { MinLevel = 300,  MaxLevel = 399,  QuestName = "Desert Thief [Lv. 300]",   MobName = "Desert Thief",    NPCName = "QuestGiver_9" },
-    { MinLevel = 400,  MaxLevel = 524,  QuestName = "Snow Soldier [Lv. 400]",   MobName = "Snow Soldier",    NPCName = "QuestGiver_10" },
-    { MinLevel = 525,  MaxLevel = 699,  QuestName = "Heavy Guard [Lv. 525]",    MobName = "Heavy Guard",     NPCName = "QuestGiver_11" },
-    { MinLevel = 700,  MaxLevel = 899,  QuestName = "Sky Soldier [Lv. 700]",    MobName = "Sky Soldier",     NPCName = "QuestGiver_12" },
-    { MinLevel = 900,  MaxLevel = 1199, QuestName = "Ball Man [Lv. 900]",       MobName = "Ball Man",        NPCName = "QuestGiver_13" },
-    { MinLevel = 1200, MaxLevel = 1499, QuestName = "Rumble Man [Lv. 1200]",    MobName = "Rumble Man",      NPCName = "QuestGiver_14" },
-    { MinLevel = 1500, MaxLevel = 1849, QuestName = "Soldier Fishman [Lv. 1500]", MobName = "Soldier Fishman", NPCName = "QuestGiver_15" },
-    { MinLevel = 1850, MaxLevel = 2249, QuestName = "Karate Fishman [Lv. 1850]", MobName = "Karate Fishman", NPCName = "QuestGiver_16" },
-    -- Sea 2 & Sea 3
-    { MinLevel = 2250, MaxLevel = 2749, QuestName = "Beast Pirate [Lv. 2250]",  MobName = "Beast Pirate",    NPCName = "QuestGiver_17" },
-    { MinLevel = 2750, MaxLevel = 3299, QuestName = "Skull Pirate [Lv. 2750]",  MobName = "Skull Pirate",    NPCName = "QuestGiver_18" },
-    { MinLevel = 3300, MaxLevel = 3999, QuestName = "Floresco Pirate [Lv. 3300]", MobName = "Floresco Pirate", NPCName = "QuestGiver_19" },
-    { MinLevel = 4000, MaxLevel = 9999, QuestName = "Dead Troupe [Lv. 4000]",   MobName = "Dead Troupe",     NPCName = "QuestGiver_20" },
+    { MinLevel = 1,    MaxLevel = 9,    QuestName = "Soldier [Lv. 1]",           MobName = "Soldier",          NPCName = "QuestGiver_1" },
+    { MinLevel = 10,   MaxLevel = 29,   QuestName = "Clown Pirate [Lv. 10]",     MobName = "Clown Pirate",     NPCName = "QuestGiver_2" },
+    { MinLevel = 30,   MaxLevel = 49,   QuestName = "Smoky [Lv. 30]",            MobName = "Smoky",            NPCName = "QuestGiver_3" },
+    { MinLevel = 50,   MaxLevel = 74,   QuestName = "Tashi [Lv. 50]",            MobName = "Tashi",            NPCName = "QuestGiver_4" },
+    { MinLevel = 75,   MaxLevel = 99,   QuestName = "Clown Swordman [Lv. 75]",   MobName = "Clown Swordman",   NPCName = "QuestGiver_5" },
+    { MinLevel = 100,  MaxLevel = 149,  QuestName = "The Clown [Lv. 100]",       MobName = "The Clown",        NPCName = "QuestGiver_6" },
+    { MinLevel = 150,  MaxLevel = 199,  QuestName = "Commander [Lv. 150]",       MobName = "Commander",        NPCName = "QuestGiver_7" },
+    { MinLevel = 200,  MaxLevel = 299,  QuestName = "Captain [Lv. 200]",         MobName = "Captain",          NPCName = "QuestGiver_8" },
+    { MinLevel = 300,  MaxLevel = 399,  QuestName = "Desert Thief [Lv. 300]",    MobName = "Desert Thief",     NPCName = "QuestGiver_9" },
+    { MinLevel = 400,  MaxLevel = 524,  QuestName = "Snow Soldier [Lv. 400]",    MobName = "Snow Soldier",     NPCName = "QuestGiver_10" },
+    { MinLevel = 525,  MaxLevel = 699,  QuestName = "Heavy Guard [Lv. 525]",     MobName = "Heavy Guard",      NPCName = "QuestGiver_11" },
+    { MinLevel = 700,  MaxLevel = 899,  QuestName = "Sky Soldier [Lv. 700]",     MobName = "Sky Soldier",      NPCName = "QuestGiver_12" },
+    { MinLevel = 900,  MaxLevel = 1199, QuestName = "Ball Man [Lv. 900]",        MobName = "Ball Man",         NPCName = "QuestGiver_13" },
+    { MinLevel = 1200, MaxLevel = 1499, QuestName = "Rumble Man [Lv. 1200]",     MobName = "Rumble Man",       NPCName = "QuestGiver_14" },
+    { MinLevel = 1500, MaxLevel = 1849, QuestName = "Soldier Fishman [Lv. 1500]",MobName = "Soldier Fishman",  NPCName = "QuestGiver_15" },
+    { MinLevel = 1850, MaxLevel = 2249, QuestName = "Karate Fishman [Lv. 1850]", MobName = "Karate Fishman",   NPCName = "QuestGiver_16" },
+    { MinLevel = 2250, MaxLevel = 2749, QuestName = "Beast Pirate [Lv. 2250]",   MobName = "Beast Pirate",     NPCName = "QuestGiver_17" },
+    { MinLevel = 2750, MaxLevel = 3299, QuestName = "Skull Pirate [Lv. 2750]",   MobName = "Skull Pirate",     NPCName = "QuestGiver_18" },
+    { MinLevel = 3300, MaxLevel = 3999, QuestName = "Floresco Pirate [Lv. 3300]",MobName = "Floresco Pirate",  NPCName = "QuestGiver_19" },
+    { MinLevel = 4000, MaxLevel = 9999, QuestName = "Dead Troupe [Lv. 4000]",    MobName = "Dead Troupe",      NPCName = "QuestGiver_20" },
 }
 
 local HubState = {
@@ -72,9 +90,12 @@ local HubState = {
     ActiveTab = "Farm",
     SelectedStat = "Fruit",
     WeaponModeIndex = 1,
+    IsRedeemingCodes = false,
+    CodeStatusText = "Sẵn sàng nhập 17 mã quà tặng",
+    FixLagStatusText = "Chưa kích hoạt tối ưu đồ họa",
     Flags = {
         AutoFarmLevel = false,
-        AutoQuest = true, -- Bật sẵn tự nhận nhiệm vụ theo Level
+        AutoQuest = true,
         DoubleHit = false,
         AutoDungeon = false,
         AutoEvents = false,
@@ -83,13 +104,14 @@ local HubState = {
         AutoStats = false,
         UnlockSea = false,
         SeaBeastRace = false,
+        FixLag = false,
     },
     Connections = {} :: { RBXScriptConnection },
     SkillCooldowns = {} :: { [string]: number },
 }
 
 -- ============================================================================
--- 2. TRUY XUẤT DỮ LIỆU LEVEL, NHIỆM VỤ & DI CHUYỂN
+-- 2. TRUY XUẤT REMOTE, DỮ LIỆU & DI CHUYỂN
 -- ============================================================================
 local function GetRemote(name: string): RemoteEvent?
     local remotesFolder = ReplicatedStorage:FindFirstChild("Remotes")
@@ -299,7 +321,7 @@ local function GetTargetMob(nameFilter: string?, onlyBoss: boolean): Model?
 end
 
 -- ============================================================================
--- 4. HỆ THỐNG TỰ NHẬN NHIỆM VỤ THEO LEVEL (KHÔNG XUNG ĐỘT DI CHUYỂN)
+-- 4. TỰ NHẬN NHIỆM VỤ THEO LEVEL
 -- ============================================================================
 local function FindQuestNPC(questEntry: QuestEntry): Model?
     local npcFolders = {
@@ -308,7 +330,6 @@ local function FindQuestNPC(questEntry: QuestEntry): Model?
         workspace:FindFirstChild("NPCs"),
     }
 
-    -- 1. Tìm chính xác theo tên NPCName
     for _, folder in ipairs(npcFolders) do
         if folder then
             local exact = folder:FindFirstChild(questEntry.NPCName)
@@ -316,7 +337,6 @@ local function FindQuestNPC(questEntry: QuestEntry): Model?
         end
     end
 
-    -- 2. Tìm theo tên nhiệm vụ hoặc tên quái trong tên NPC / Attribute
     for _, folder in ipairs(npcFolders) do
         if folder then
             for _, npc in ipairs(folder:GetChildren()) do
@@ -328,7 +348,6 @@ local function FindQuestNPC(questEntry: QuestEntry): Model?
                     end
                 end
             end
-            -- Nếu trong Sandbox chỉ có tối đa QuestGiver_5, lấy NPC cấp cao nhất hiện có
             local fallbackNpc = folder:FindFirstChild("QuestGiver_5") or folder:FindFirstChildWhichIsA("Model")
             if fallbackNpc then return fallbackNpc end
         end
@@ -344,7 +363,6 @@ local function HasActiveMatchingQuest(questEntry: QuestEntry): boolean
         if label and string.find(label.Text, questEntry.MobName, 1, true) then
             return true
         end
-        -- Nếu đang giữ nhiệm vụ cũ của cấp thấp hơn -> hủy để nhận nhiệm vụ cấp mới
         local cancelRemote = GetRemote("QuestRemote")
         if cancelRemote then
             cancelRemote:FireServer("CancelQuest")
@@ -354,16 +372,13 @@ local function HasActiveMatchingQuest(questEntry: QuestEntry): boolean
 end
 
 local lastQuestTick = 0
--- Trả về (isQuestReady: boolean, targetMobName: string)
 local function ProcessAutoQuest(): (boolean, string)
     local chosen = GetQuestForCurrentLevel()
 
-    -- Nếu đã nhận đúng nhiệm vụ phù hợp với cấp độ -> sẵn sàng đánh quái
     if HasActiveMatchingQuest(chosen) then
         return true, chosen.MobName
     end
 
-    -- Chưa có nhiệm vụ -> ưu tiên bay tới NPC để nhận trước khi đánh quái
     local npc = FindQuestNPC(chosen)
     if npc then
         local npcPart = npc.PrimaryPart or npc:FindFirstChild("HumanoidRootPart") :: BasePart? or npc:FindFirstChildWhichIsA("BasePart")
@@ -374,35 +389,223 @@ local function ProcessAutoQuest(): (boolean, string)
             local dist = (hrp.Position - npcPart.Position).Magnitude
             if dist > 12 then
                 SmoothMoveTo(npcPart.CFrame * CFrame.new(0, 0, -4))
-                return false, chosen.MobName -- Chưa tới nơi, tạm dừng đánh quái để bay tới NPC
+                return false, chosen.MobName
             else
-                -- Đã đứng sát NPC -> gửi yêu cầu nhận nhiệm vụ
                 if tick() - lastQuestTick >= 0.75 then
                     lastQuestTick = tick()
                     local questRemote = GetRemote("QuestRemote")
                     if questRemote then
                         questRemote:FireServer("AcceptQuest", chosen.QuestName)
                     end
-
-                    -- Hỗ trợ kích hoạt ProximityPrompt nếu map dùng Prompt để nhận Quest
                     local prompt = npc:FindFirstChildWhichIsA("ProximityPrompt", true)
                     if prompt and typeof((getgenv and (getgenv() :: any).fireproximityprompt) or fireproximityprompt) == "function" then
-                        pcall(function()
-                            (fireproximityprompt :: any)(prompt)
-                        end)
+                        pcall(function() (fireproximityprompt :: any)(prompt) end)
                     end
                 end
-                return false, chosen.MobName -- Chờ Server phản hồi bật QuestGui
+                return false, chosen.MobName
             end
         end
     end
 
-    -- Nếu map không có NPC nào -> cho phép farm trực tiếp
     return true, chosen.MobName
 end
 
 -- ============================================================================
--- 5. CÁC MÔ-ĐUN TÍNH NĂNG (FARM, BOSS, DUNGEON, SINGLE-STAT)
+-- 5. TÍNH NĂNG MỚI [1]: TỰ NHẬP FULL 17 CODE
+-- ============================================================================
+local function FindCodeRemotes(): { Instance }
+    local found: { Instance } = {}
+    for _, obj in ipairs(ReplicatedStorage:GetDescendants()) do
+        if obj:IsA("RemoteEvent") or obj:IsA("RemoteFunction") then
+            local lowerName = string.lower(obj.Name)
+            if string.find(lowerName, "code") or string.find(lowerName, "redeem") or string.find(lowerName, "promo") or string.find(lowerName, "gift") then
+                table.insert(found, obj)
+            end
+        end
+    end
+    return found
+end
+
+local function FindCodeUITextBox(): TextBox?
+    for _, gui in ipairs(PlayerGui:GetDescendants()) do
+        if gui:IsA("TextBox") and gui.Name ~= "KeyInputBox" then
+            local combined = string.lower(gui.Name .. " " .. gui.PlaceholderText)
+            if string.find(combined, "code") or string.find(combined, "twitter") or string.find(combined, "redeem") then
+                return gui
+            end
+        end
+    end
+    return nil
+end
+
+local function RunAutoRedeemFullCodes()
+    if HubState.IsRedeemingCodes then return end
+    HubState.IsRedeemingCodes = true
+
+    task.spawn(function()
+        local remotes = FindCodeRemotes()
+        local codeBox = FindCodeUITextBox()
+        local total = #HubConfig.PromoCodes
+
+        for idx, codeStr in ipairs(HubConfig.PromoCodes) do
+            HubState.CodeStatusText = string.format("Đang nhập (%d/%d): %s", idx, total, codeStr)
+
+            -- 1. Gửi qua tất cả các Remote xử lý Code tìm thấy trong game
+            for _, rem in ipairs(remotes) do
+                if rem:IsA("RemoteEvent") then
+                    pcall(function() rem:FireServer(codeStr) end)
+                elseif rem:IsA("RemoteFunction") then
+                    task.spawn(function()
+                        pcall(function() (rem :: RemoteFunction):InvokeServer(codeStr) end)
+                    end)
+                end
+            end
+
+            -- 2. Nếu game dùng giao diện nhập Code trực tiếp trên màn hình
+            if codeBox and codeBox.Parent then
+                pcall(function()
+                    codeBox.Text = codeStr
+                    codeBox:CaptureFocus()
+                    task.wait(0.05)
+                    codeBox:ReleaseFocus(true)
+                end)
+            end
+
+            task.wait(0.35)
+        end
+
+        HubState.CodeStatusText = string.format("Hoàn tất gửi %d/%d mã code!", total, total)
+        HubState.IsRedeemingCodes = false
+    end)
+end
+
+-- ============================================================================
+-- 6. TÍNH NĂNG MỚI [2]: SIÊU FIX LAG (BẢO VỆ VÙNG FARM & COLLISION)
+-- ============================================================================
+local function IsProtectedGameplayEntity(inst: Instance): boolean
+    -- Giữ nguyên nhân vật người chơi
+    local char = LocalPlayer.Character
+    if char and (inst == char or inst:IsDescendantOf(char)) then
+        return true
+    end
+
+    -- Giữ nguyên toàn bộ thư mục phục vụ Auto Farm, Quest, Boss, Dungeon, Sea Event
+    local protectedRoots = {
+        workspace:FindFirstChild("Monster"),
+        workspace:FindFirstChild("Enemies"),
+        workspace:FindFirstChild("QuestNPCs"),
+        workspace:FindFirstChild("NPC"),
+        workspace:FindFirstChild("NPCs"),
+        workspace:FindFirstChild("Dungeon"),
+        workspace:FindFirstChild("Events"),
+        workspace:FindFirstChild("SeaEvents"),
+        workspace:FindFirstChild("SeaPortal"),
+    }
+
+    for _, root in ipairs(protectedRoots) do
+        if root and (inst == root or inst:IsDescendantOf(root)) then
+            return true
+        end
+    end
+
+    -- Giữ nguyên các bộ phận cốt lõi của Humanoid khác
+    if inst.Name == "HumanoidRootPart" or inst:IsA("Humanoid") then
+        return true
+    end
+
+    return false
+end
+
+local function OptimizeSingleInstance(inst: Instance)
+    if IsProtectedGameplayEntity(inst) then return end
+
+    -- Tắt toàn bộ hiệu ứng hạt, tia lửa, vệt sáng (không xóa để tránh lỗi nil reference từ script game)
+    if inst:IsA("ParticleEmitter") or inst:IsA("Trail") or inst:IsA("Smoke")
+        or inst:IsA("Fire") or inst:IsA("Sparkles") or inst:IsA("Beam") then
+        (inst :: any).Enabled = false
+        return
+    end
+
+    -- Ẩn toàn bộ hình dán bề mặt & vân nổi
+    if inst:IsA("Decal") or inst:IsA("Texture") then
+        inst.Transparency = 1
+        return
+    end
+
+    -- Tắt nguồn sáng phụ trên map
+    if inst:IsA("Light") then
+        inst.Enabled = false
+        return
+    end
+
+    -- Tối ưu vật thể 3D trên bản đồ nhưng giữ nguyên sàn va chạm (CanCollide = true)
+    if inst:IsA("BasePart") then
+        inst.Material = Enum.Material.SmoothPlastic
+        inst.CastShadow = false
+        inst.Reflectance = 0
+
+        -- Các chi tiết trang trí không có va chạm (cây cỏ, hiệu ứng kỹ năng rơi ra...) -> ẩn hoàn toàn
+        if not inst.CanCollide and inst.Name ~= "Baseplate" then
+            inst.Transparency = 1
+        end
+    end
+end
+
+local fixLagConnection: RBXScriptConnection? = nil
+local function EnableSuperFixLag()
+    HubState.Flags.FixLag = true
+    HubState.FixLagStatusText = "Đang dọn hiệu ứng & tối ưu FPS..."
+
+    -- 1. Tắt hiệu ứng ánh sáng, sương mù, đổ bóng toàn cục
+    pcall(function()
+        Lighting.GlobalShadows = false
+        Lighting.FogEnd = 9e9
+        Lighting.Brightness = 1
+        for _, eff in ipairs(Lighting:GetChildren()) do
+            if eff:IsA("PostEffect") then
+                eff.Enabled = false
+            end
+        end
+    end)
+
+    -- 2. Tắt sóng nước & cỏ trang trí của Terrain
+    pcall(function()
+        local terrain = workspace:FindFirstChildOfClass("Terrain")
+        if terrain then
+            terrain.WaterWaveSize = 0
+            terrain.WaterWaveSpeed = 0
+            terrain.WaterReflectance = 0
+            terrain.WaterTransparency = 0
+            terrain.Decoration = false
+        end
+    end)
+
+    -- 3. Quét toàn bộ chi tiết thừa trong Workspace theo từng lô nhỏ để không đứng máy khi bật
+    task.spawn(function()
+        local allObjects = workspace:GetDescendants()
+        local total = #allObjects
+        for i, obj in ipairs(allObjects) do
+            OptimizeSingleInstance(obj)
+            if i % 350 == 0 then
+                task.wait()
+            end
+        end
+        HubState.FixLagStatusText = string.format("Đã tối ưu %d đối tượng (Farm an toàn)", total)
+    end)
+
+    -- 4. Tự động triệt tiêu các hiệu ứng kỹ năng mới sinh ra trong lúc Farm
+    if not fixLagConnection then
+        fixLagConnection = workspace.DescendantAdded:Connect(function(newObj)
+            if HubState.Flags.FixLag then
+                OptimizeSingleInstance(newObj)
+            end
+        end)
+        table.insert(HubState.Connections, fixLagConnection)
+    end
+end
+
+-- ============================================================================
+-- 7. CÁC VÒNG LẶP FARM, BOSS, DUNGEON, SEA & SINGLE-STAT
 -- ============================================================================
 local function StepAutoFarmLevel()
     if not HubState.Flags.AutoFarmLevel or HubState.Flags.AutoBoss then return end
@@ -410,10 +613,7 @@ local function StepAutoFarmLevel()
     local targetMobName: string? = nil
     if HubState.Flags.AutoQuest then
         local questReady, mobName = ProcessAutoQuest()
-        if not questReady then
-            -- Đang trên đường tới NPC nhận nhiệm vụ -> không ghi đè Tween sang quái
-            return
-        end
+        if not questReady then return end
         targetMobName = mobName
     end
 
@@ -537,7 +737,7 @@ local function StepSeaBeastRace()
 end
 
 -- ============================================================================
--- 6. GIAO DIỆN NGANG RỘNG TỐI ƯU CHO ĐIỆN THOẠI (520 x 275)
+-- 8. GIAO DIỆN NGANG RỘNG TỐI ƯU ĐIỆN THOẠI (520 x 275) - 4 TABS
 -- ============================================================================
 local function MakeDraggable(frame: Frame, handle: GuiObject)
     local dragging = false
@@ -613,6 +813,7 @@ local function BuildHubUI()
     keyTitle.Parent = keyFrame
 
     local keyInput = Instance.new("TextBox")
+    keyInput.Name = "KeyInputBox"
     keyInput.Size = UDim2.new(0.88, 0, 0, 36)
     keyInput.Position = UDim2.new(0.06, 0, 0.27, 0)
     keyInput.BackgroundColor3 = Color3.fromRGB(35, 35, 45)
@@ -740,7 +941,7 @@ local function BuildHubUI()
 
     local function CreateTab(tabKey: string, title: string): Frame
         local tBtn = Instance.new("TextButton")
-        tBtn.Size = UDim2.new(0.9, 0, 0, 38)
+        tBtn.Size = UDim2.new(0.9, 0, 0, 40)
         tBtn.BackgroundColor3 = Color3.fromRGB(38, 38, 48)
         tBtn.TextColor3 = Color3.fromRGB(225, 225, 235)
         tBtn.Font = Enum.Font.GothamBold
@@ -764,6 +965,7 @@ local function BuildHubUI()
     local farmPage = CreateTab("Farm", "Farm & NV")
     local statsPage = CreateTab("Stats", "Nâng 1 Stat")
     local seaPage = CreateTab("Sea", "Dungeon & Sea")
+    local miscPage = CreateTab("Misc", "Code & Lag")
 
     local function CreateGridToggle(parent: Instance, labelText: string, flagKey: string, onTrigger: (() -> ())?)
         local btn = Instance.new("TextButton")
@@ -958,7 +1160,92 @@ local function BuildHubUI()
 
     RefreshStatSelectionUI()
 
-    -- Cập nhật thông tin Level / Quest & Stat theo thời gian thực
+    -- --- TAB 3: DUNGEON & SEA ---
+    local seaGrid = Instance.new("UIGridLayout", seaPage)
+    seaGrid.CellSize = UDim2.new(0.485, 0, 0, 58)
+    seaGrid.CellPadding = UDim2.new(0.03, 0, 0, 8)
+
+    CreateGridToggle(seaPage, "Auto Dungeon", "AutoDungeon")
+    CreateGridToggle(seaPage, "Auto Events", "AutoEvents")
+    CreateGridToggle(seaPage, "Sea Beast Race", "SeaBeastRace")
+    CreateGridToggle(seaPage, "Unlock Sea", "UnlockSea", TriggerUnlockSea)
+
+    -- --- TAB 4: TỰ NHẬP FULL CODE & SIÊU FIX LAG ---
+    local codeTitle = Instance.new("TextLabel")
+    codeTitle.Size = UDim2.new(1, 0, 0, 20)
+    codeTitle.BackgroundTransparency = 1
+    codeTitle.TextColor3 = Color3.fromRGB(235, 180, 45)
+    codeTitle.Font = Enum.Font.GothamBold
+    codeTitle.TextSize = 12
+    codeTitle.TextXAlignment = Enum.TextXAlignment.Left
+    codeTitle.Text = "Quà tặng & Tối ưu hiệu năng Mobile:"
+    codeTitle.Parent = miscPage
+
+    local redeemAllBtn = Instance.new("TextButton")
+    redeemAllBtn.Size = UDim2.new(1, 0, 0, 46)
+    redeemAllBtn.Position = UDim2.new(0, 0, 0, 24)
+    redeemAllBtn.BackgroundColor3 = Color3.fromRGB(45, 135, 85)
+    redeemAllBtn.TextColor3 = Color3.new(1, 1, 1)
+    redeemAllBtn.Font = Enum.Font.GothamBold
+    redeemAllBtn.TextSize = 13
+    redeemAllBtn.Text = "Tự Nhập Full 17 Code (Gems / x2 EXP / Reset)"
+    redeemAllBtn.Parent = miscPage
+    Instance.new("UICorner", redeemAllBtn).CornerRadius = UDim.new(0, 7)
+
+    local codeLiveLabel = Instance.new("TextLabel")
+    codeLiveLabel.Size = UDim2.new(1, 0, 0, 20)
+    codeLiveLabel.Position = UDim2.new(0, 0, 0, 73)
+    codeLiveLabel.BackgroundTransparency = 1
+    codeLiveLabel.TextColor3 = Color3.fromRGB(160, 230, 180)
+    codeLiveLabel.Font = Enum.Font.Gotham
+    codeLiveLabel.TextSize = 11
+    codeLiveLabel.TextXAlignment = Enum.TextXAlignment.Left
+    codeLiveLabel.Text = HubState.CodeStatusText
+    codeLiveLabel.Parent = miscPage
+
+    redeemAllBtn.MouseButton1Click:Connect(function()
+        RunAutoRedeemFullCodes()
+    end)
+
+    local fixLagBtn = Instance.new("TextButton")
+    fixLagBtn.Size = UDim2.new(1, 0, 0, 46)
+    fixLagBtn.Position = UDim2.new(0, 0, 0, 102)
+    fixLagBtn.BackgroundColor3 = Color3.fromRGB(36, 36, 46)
+    fixLagBtn.TextColor3 = Color3.fromRGB(235, 180, 45)
+    fixLagBtn.Font = Enum.Font.GothamBold
+    fixLagBtn.TextSize = 13
+    fixLagBtn.Text = "Siêu Fix Lag (Xóa VFX & Map - Giữ Farm)"
+    fixLagBtn.Parent = miscPage
+    Instance.new("UICorner", fixLagBtn).CornerRadius = UDim.new(0, 7)
+
+    local fixLagLiveLabel = Instance.new("TextLabel")
+    fixLagLiveLabel.Size = UDim2.new(1, 0, 0, 34)
+    fixLagLiveLabel.Position = UDim2.new(0, 0, 0, 152)
+    fixLagLiveLabel.BackgroundTransparency = 1
+    fixLagLiveLabel.TextColor3 = Color3.fromRGB(185, 190, 205)
+    fixLagLiveLabel.Font = Enum.Font.Gotham
+    fixLagLiveLabel.TextSize = 11
+    fixLagLiveLabel.TextWrapped = true
+    fixLagLiveLabel.TextXAlignment = Enum.TextXAlignment.Left
+    fixLagLiveLabel.Text = "Xóa hạt hiệu ứng, bóng đổ, sương mù, chi tiết map; giữ nguyên quái, NPC & sàn đứng."
+    fixLagLiveLabel.Parent = miscPage
+
+    fixLagBtn.MouseButton1Click:Connect(function()
+        if not HubState.Flags.FixLag then
+            EnableSuperFixLag()
+            fixLagBtn.BackgroundColor3 = Color3.fromRGB(220, 165, 35)
+            fixLagBtn.TextColor3 = Color3.fromRGB(18, 18, 22)
+            fixLagBtn.Text = "Siêu Fix Lag : [ĐANG BẬT]"
+        else
+            HubState.Flags.FixLag = false
+            HubState.FixLagStatusText = "Đã tạm dừng dọn hiệu ứng mới"
+            fixLagBtn.BackgroundColor3 = Color3.fromRGB(36, 36, 46)
+            fixLagBtn.TextColor3 = Color3.fromRGB(235, 180, 45)
+            fixLagBtn.Text = "Siêu Fix Lag : [TẠM DỪNG]"
+        end
+    end)
+
+    -- Cập nhật thông tin trực tiếp trên các Tab
     table.insert(HubState.Connections, RunService.RenderStepped:Connect(function()
         if farmPage.Visible then
             local lvl = GetCurrentLevel()
@@ -977,17 +1264,13 @@ local function BuildHubUI()
                 statLiveInfo.Text = string.format("Điểm khả dụng: %d  |  %s hiện tại: %d", ptsVal, HubState.SelectedStat, statVal)
             end
         end
+        if miscPage.Visible then
+            codeLiveLabel.Text = HubState.CodeStatusText
+            if HubState.Flags.FixLag then
+                fixLagLiveLabel.Text = HubState.FixLagStatusText
+            end
+        end
     end))
-
-    -- --- TAB 3: DUNGEON & SEA ---
-    local seaGrid = Instance.new("UIGridLayout", seaPage)
-    seaGrid.CellSize = UDim2.new(0.485, 0, 0, 58)
-    seaGrid.CellPadding = UDim2.new(0.03, 0, 0, 8)
-
-    CreateGridToggle(seaPage, "Auto Dungeon", "AutoDungeon")
-    CreateGridToggle(seaPage, "Auto Events", "AutoEvents")
-    CreateGridToggle(seaPage, "Sea Beast Race", "SeaBeastRace")
-    CreateGridToggle(seaPage, "Unlock Sea", "UnlockSea", TriggerUnlockSea)
 
     -- --- XỬ LÝ KEY & ẨN/HIỆN MENU ---
     verifyBtn.MouseButton1Click:Connect(function()
@@ -1025,7 +1308,7 @@ local function BuildHubUI()
 end
 
 -- ============================================================================
--- 7. VÒNG LẶP ĐIỀU PHỐI TRUNG TÂM
+-- 9. VÒNG LẶP ĐIỀU PHỐI TRUNG TÂM
 -- ============================================================================
 BuildHubUI()
 
