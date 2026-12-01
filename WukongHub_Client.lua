@@ -1,7 +1,7 @@
 --!strict
 --[[
     TÊN FILE: WukongHub_Client.lua
-    MÔ TẢ: Bản hoàn chỉnh tích hợp UI 9 tính năng + Adapter tương thích King Legacy
+    PHIÊN BẢN: Mobile Landscape UI + Fix Fruit (Dragon) M1 + Single-Stat Allocator
     KEY MẶC ĐỊNH: WUKONG-2026-KL
 ]]
 
@@ -10,6 +10,16 @@ local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local VirtualUser: any = nil
+pcall(function()
+    VirtualUser = game:GetService("VirtualUser")
+end)
+
+local VirtualInputManager: any = nil
+pcall(function()
+    VirtualInputManager = game:GetService("VirtualInputManager")
+end)
 
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
@@ -24,20 +34,23 @@ local HubConfig = {
     SeaBeastOffset = CFrame.new(0, 22, 12),
     SkillKeys = { "Z", "X", "C", "V", "B" },
     StatList = { "Melee", "Defense", "Sword", "Fruit" },
+    WeaponModes = { "Đang cầm", "Fruit", "Sword", "Melee" },
 }
 
 local QuestDatabase = {
-    { MinLevel = 1,  MaxLevel = 9,   QuestName = "Soldier [Lv. 1]",         MobName = "Soldier",        NPCName = "QuestGiver_1" },
-    { MinLevel = 10, MaxLevel = 29,  QuestName = "Clown Pirate [Lv. 10]",   MobName = "Clown Pirate",   NPCName = "QuestGiver_2" },
-    { MinLevel = 30, MaxLevel = 49,  QuestName = "Smoky [Lv. 30]",          MobName = "Smoky",          NPCName = "QuestGiver_3" },
-    { MinLevel = 50, MaxLevel = 74,  QuestName = "Tashi [Lv. 50]",          MobName = "Tashi",          NPCName = "QuestGiver_4" },
+    { MinLevel = 1,  MaxLevel = 9,    QuestName = "Soldier [Lv. 1]",         MobName = "Soldier",        NPCName = "QuestGiver_1" },
+    { MinLevel = 10, MaxLevel = 29,   QuestName = "Clown Pirate [Lv. 10]",   MobName = "Clown Pirate",   NPCName = "QuestGiver_2" },
+    { MinLevel = 30, MaxLevel = 49,   QuestName = "Smoky [Lv. 30]",          MobName = "Smoky",          NPCName = "QuestGiver_3" },
+    { MinLevel = 50, MaxLevel = 74,   QuestName = "Tashi [Lv. 50]",          MobName = "Tashi",          NPCName = "QuestGiver_4" },
     { MinLevel = 75, MaxLevel = 9999, QuestName = "Clown Swordman [Lv. 75]", MobName = "Clown Swordman", NPCName = "QuestGiver_5" },
 }
 
 local HubState = {
     Unlocked = false,
-    Minimized = false,
-    SelectedStatIndex = 1,
+    MenuVisible = true,
+    ActiveTab = "Farm", -- "Farm" | "Stats" | "Sea"
+    SelectedStat = "Fruit", -- Mặc định chỉ số mục tiêu duy nhất (Melee / Defense / Sword / Fruit)
+    WeaponModeIndex = 1, -- 1: Đang cầm | 2: Fruit | 3: Sword | 4: Melee
     Flags = {
         AutoFarmLevel = false,
         DoubleHit = false,
@@ -54,7 +67,7 @@ local HubState = {
 }
 
 -- ============================================================================
--- 2. HÀM TRUY XUẤT DỮ LIỆU, DI CHUYỂN & CHIẾN ĐẤU
+-- 2. TRUY XUẤT REMOTE, DI CHUYỂN & TRANG BỊ VŨ KHÍ / FRUIT
 -- ============================================================================
 local function GetRemote(name: string): RemoteEvent?
     local remotesFolder = ReplicatedStorage:FindFirstChild("Remotes")
@@ -98,24 +111,122 @@ local function SmoothMoveTo(targetCFrame: CFrame)
     activeTween:Play()
 end
 
-local function EquipCombatTool(): Tool?
+-- Hàm nhận diện & trang bị đúng Fruit (Dragon) hoặc Vũ khí theo chế độ đã chọn
+local function EquipSelectedWeapon(): Tool?
     local char = LocalPlayer.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
     if not char or not hum then return nil end
 
+    local mode = HubConfig.WeaponModes[HubState.WeaponModeIndex]
     local equipped = char:FindFirstChildOfClass("Tool")
-    if equipped then return equipped end
+
+    -- Nếu đang ở chế độ "Đang cầm" và trên tay đã có Tool (ví dụ Dragon Fruit) -> giữ nguyên
+    if mode == "Đang cầm" and equipped then
+        return equipped
+    end
 
     local backpack = LocalPlayer:FindFirstChild("Backpack")
-    if backpack then
-        for _, item in ipairs(backpack:GetChildren()) do
-            if item:IsA("Tool") then
-                hum:EquipTool(item)
-                return item
+    if not backpack then return equipped end
+
+    -- Nếu đã cầm đúng loại vũ khí mong muốn thì dùng luôn
+    if equipped then
+        local lowerEq = string.lower(equipped.Name)
+        if mode == "Fruit" and (string.find(lowerEq, "fruit") or string.find(lowerEq, "dragon") or equipped:GetAttribute("IsFruit") == true) then
+            return equipped
+        elseif mode == "Sword" and string.find(lowerEq, "sword") then
+            return equipped
+        elseif mode == "Melee" and (string.find(lowerEq, "combat") or string.find(lowerEq, "melee") or string.find(lowerEq, "style")) then
+            return equipped
+        end
+    end
+
+    -- Tìm trong Backpack theo từ khóa của chế độ đang chọn
+    local bestTool: Tool? = nil
+    for _, item in ipairs(backpack:GetChildren()) do
+        if item:IsA("Tool") then
+            local lowerName = string.lower(item.Name)
+            if mode == "Fruit" then
+                if string.find(lowerName, "fruit") or string.find(lowerName, "dragon") or item:GetAttribute("IsFruit") == true then
+                    bestTool = item
+                    break
+                end
+            elseif mode == "Sword" then
+                if string.find(lowerName, "sword") or string.find(lowerName, "blade") then
+                    bestTool = item
+                    break
+                end
+            elseif mode == "Melee" then
+                if string.find(lowerName, "combat") or string.find(lowerName, "melee") or string.find(lowerName, "fist") then
+                    bestTool = item
+                    break
+                end
+            else
+                -- Chế độ "Đang cầm" khi tay không: ưu tiên Fruit/Dragon trước, sau đó đến Tool đầu tiên
+                if string.find(lowerName, "dragon") or string.find(lowerName, "fruit") then
+                    bestTool = item
+                    break
+                elseif not bestTool then
+                    bestTool = item
+                end
             end
         end
     end
-    return nil
+
+    if bestTool then
+        hum:EquipTool(bestTool)
+        return bestTool
+    end
+
+    return equipped
+end
+
+-- Kích hoạt đòn đánh thường (M1) tương thích cả Fruit (Dragon), Sword và Melee
+local lastAttackTick = 0
+local function TriggerSingleM1(tool: Tool?, target: Model)
+    -- 1. Kích hoạt qua API chuẩn của Tool
+    if tool then
+        pcall(function()
+            tool:Activate()
+        end)
+    end
+
+    -- 2. Mô phỏng nhấp chuột/chạm M1 (bắt buộc với các Fruit như Dragon có RequiresHandle = false)
+    if VirtualUser then
+        pcall(function()
+            VirtualUser:CaptureController()
+            VirtualUser:ClickButton1(Vector2.new(960, 540))
+        end)
+    end
+
+    if VirtualInputManager then
+        pcall(function()
+            VirtualInputManager:SendMouseButtonEvent(0, 0, 0, true, game, 1)
+            VirtualInputManager:SendMouseButtonEvent(0, 0, 0, false, game, 1)
+        end)
+    end
+
+    -- 3. Gửi gói tin tới Remote tấn công của Server / Sandbox
+    local combatRemote = GetRemote("CombatAttack")
+    if combatRemote then
+        combatRemote:FireServer(target, if tool then tool.Name else "FruitM1")
+    end
+end
+
+local function PerformAttack(target: Model)
+    local now = tick()
+    if now - lastAttackTick < 0.14 then return end
+    lastAttackTick = now
+
+    local tool = EquipSelectedWeapon()
+    TriggerSingleM1(tool, target)
+
+    if HubState.Flags.DoubleHit then
+        task.delay(0.06, function()
+            if HubState.Flags.DoubleHit and target.Parent then
+                TriggerSingleM1(tool, target)
+            end
+        end)
+    end
 end
 
 local function GetTargetMob(nameFilter: string?, onlyBoss: boolean): Model?
@@ -161,27 +272,8 @@ local function GetTargetMob(nameFilter: string?, onlyBoss: boolean): Model?
     return nearest
 end
 
-local function PerformAttack(target: Model)
-    local tool = EquipCombatTool()
-    if tool then
-        tool:Activate()
-        if HubState.Flags.DoubleHit then
-            task.delay(0.06, function()
-                if HubState.Flags.DoubleHit and tool.Parent == LocalPlayer.Character and target.Parent then
-                    tool:Activate()
-                end
-            end)
-        end
-    end
-
-    local combatRemote = GetRemote("CombatAttack")
-    if combatRemote then
-        combatRemote:FireServer(target)
-    end
-end
-
 -- ============================================================================
--- 3. CÁC MÔ-ĐUN TÍNH NĂNG (9 TÍNH NĂNG WUKONG HUB)
+-- 3. CÁC MÔ-ĐUN TÍNH NĂNG (FARM, BOSS, DUNGEON, SINGLE-STAT)
 -- ============================================================================
 local lastQuestTick = 0
 local function EnsureActiveQuest(): string
@@ -212,7 +304,6 @@ local function EnsureActiveQuest(): string
     return chosen.MobName
 end
 
--- [1] Auto Farm Level & [2] Double Hit
 local function StepAutoFarmLevel()
     if not HubState.Flags.AutoFarmLevel or HubState.Flags.AutoBoss then return end
     local targetMobName = EnsureActiveQuest()
@@ -226,19 +317,16 @@ local function StepAutoFarmLevel()
     end
 end
 
--- [3] Auto Dungeon
 local function StepAutoDungeon()
     if not HubState.Flags.AutoDungeon then return end
     local dungeonFolder = workspace:FindFirstChild("Dungeon")
     if not dungeonFolder then return end
-
     local portal = dungeonFolder:FindFirstChild("NextPortal") :: BasePart?
     if portal then
         SmoothMoveTo(portal.CFrame + Vector3.new(0, 3, 0))
     end
 end
 
--- [4] Auto Events
 local lastEventTick = 0
 local function StepAutoEvents()
     if not HubState.Flags.AutoEvents then return end
@@ -259,7 +347,6 @@ local function StepAutoEvents()
     end
 end
 
--- [5] Auto Boss Farming
 local function StepAutoBoss()
     if not HubState.Flags.AutoBoss then return end
     local boss = GetTargetMob(nil, true)
@@ -274,7 +361,6 @@ local function StepAutoBoss()
     end
 end
 
--- [6] Auto Skills
 local function StepAutoSkills()
     if not HubState.Flags.AutoSkills then return end
     local target = GetTargetMob(nil, false)
@@ -298,24 +384,27 @@ local function StepAutoSkills()
     end
 end
 
--- [7] Auto Add All (Stats)
+-- Nâng điểm tự động vào ĐÚNG 1 CHỈ SỐ CỤ THỂ đã chọn (HubState.SelectedStat)
 local lastStatTick = 0
+local function AllocatePointsToSelectedStat(pointsToSpend: number)
+    local statRemote = GetRemote("AddStat")
+    if statRemote and pointsToSpend > 0 then
+        statRemote:FireServer(HubState.SelectedStat, pointsToSpend)
+    end
+end
+
 local function StepAutoStats()
     if not HubState.Flags.AutoStats then return end
-    if tick() - lastStatTick < 0.25 then return end
+    if tick() - lastStatTick < 0.2 then return end
     lastStatTick = tick()
 
     local pStats = LocalPlayer:FindFirstChild("PlayerStats")
     local points = pStats and pStats:FindFirstChild("Points") :: IntValue?
     if points and points.Value > 0 then
-        local statRemote = GetRemote("AddStat")
-        if statRemote then
-            statRemote:FireServer(HubConfig.StatList[HubState.SelectedStatIndex], 1)
-        end
+        AllocatePointsToSelectedStat(1)
     end
 end
 
--- [8] Unlock Sea
 local function TriggerUnlockSea()
     local seaRemote = GetRemote("UnlockSeaRequest")
     if seaRemote then seaRemote:FireServer(GetCurrentLevel()) end
@@ -325,7 +414,6 @@ local function TriggerUnlockSea()
     end
 end
 
--- [9] Sea Beast Race
 local function StepSeaBeastRace()
     if not HubState.Flags.SeaBeastRace then return end
     local seaFolder = workspace:FindFirstChild("SeaEvents")
@@ -340,7 +428,7 @@ local function StepSeaBeastRace()
 end
 
 -- ============================================================================
--- 4. XÂY DỰNG GIAO DIỆN NỔI (FLOATING GUI & KEY SYSTEM)
+-- 4. GIAO DIỆN NGANG RỘNG TỐI ƯU CHO ĐIỆN THOẠI (520 x 265)
 -- ============================================================================
 local function MakeDraggable(frame: Frame, handle: GuiObject)
     local dragging = false
@@ -376,12 +464,30 @@ local function BuildHubUI()
     local screenGui = Instance.new("ScreenGui")
     screenGui.Name = "WukongHub_UI"
     screenGui.ResetOnSpawn = false
+    screenGui.IgnoreGuiInset = true
     screenGui.Parent = PlayerGui
 
-    -- Khung nhập Key
+    -- Nút tròn/pill nổi trên góc màn hình điện thoại để bật/tắt nhanh menu
+    local mobileTogglePill = Instance.new("TextButton")
+    mobileTogglePill.Name = "MobileTogglePill"
+    mobileTogglePill.Size = UDim2.new(0, 88, 0, 34)
+    mobileTogglePill.Position = UDim2.new(0, 14, 0, 52)
+    mobileTogglePill.BackgroundColor3 = Color3.fromRGB(24, 24, 32)
+    mobileTogglePill.TextColor3 = Color3.fromRGB(235, 180, 45)
+    mobileTogglePill.Font = Enum.Font.GothamBold
+    mobileTogglePill.TextSize = 13
+    mobileTogglePill.Text = "WK MENU"
+    mobileTogglePill.Visible = false
+    mobileTogglePill.Parent = screenGui
+    Instance.new("UICorner", mobileTogglePill).CornerRadius = UDim.new(0, 17)
+    local pillStroke = Instance.new("UIStroke", mobileTogglePill)
+    pillStroke.Color = Color3.fromRGB(235, 180, 45)
+    pillStroke.Thickness = 1.5
+
+    -- --- KHUNG XÁC THỰC KEY ---
     local keyFrame = Instance.new("Frame")
-    keyFrame.Size = UDim2.new(0, 320, 0, 175)
-    keyFrame.Position = UDim2.new(0.5, -160, 0.5, -87)
+    keyFrame.Size = UDim2.new(0, 340, 0, 165)
+    keyFrame.Position = UDim2.new(0.5, -170, 0.5, -82)
     keyFrame.BackgroundColor3 = Color3.fromRGB(22, 22, 28)
     keyFrame.Parent = screenGui
     Instance.new("UICorner", keyFrame).CornerRadius = UDim.new(0, 10)
@@ -390,20 +496,20 @@ local function BuildHubUI()
     ks.Thickness = 1.5
 
     local keyTitle = Instance.new("TextLabel")
-    keyTitle.Size = UDim2.new(1, 0, 0, 38)
+    keyTitle.Size = UDim2.new(1, 0, 0, 36)
     keyTitle.BackgroundTransparency = 1
-    keyTitle.Text = "WUKONG HUB - KEY SYSTEM"
+    keyTitle.Text = "WUKONG HUB MOBILE - KEY SYSTEM"
     keyTitle.TextColor3 = Color3.fromRGB(235, 180, 45)
     keyTitle.Font = Enum.Font.GothamBold
-    keyTitle.TextSize = 15
+    keyTitle.TextSize = 14
     keyTitle.Parent = keyFrame
 
     local keyInput = Instance.new("TextBox")
-    keyInput.Size = UDim2.new(0.86, 0, 0, 36)
-    keyInput.Position = UDim2.new(0.07, 0, 0.28, 0)
+    keyInput.Size = UDim2.new(0.88, 0, 0, 36)
+    keyInput.Position = UDim2.new(0.06, 0, 0.27, 0)
     keyInput.BackgroundColor3 = Color3.fromRGB(35, 35, 45)
     keyInput.TextColor3 = Color3.new(1, 1, 1)
-    keyInput.PlaceholderText = "Key: WUKONG-2026-KL"
+    keyInput.PlaceholderText = "Nhập Key: WUKONG-2026-KL"
     keyInput.Text = ""
     keyInput.Font = Enum.Font.Gotham
     keyInput.TextSize = 13
@@ -411,18 +517,18 @@ local function BuildHubUI()
     Instance.new("UICorner", keyInput).CornerRadius = UDim.new(0, 6)
 
     local statusLabel = Instance.new("TextLabel")
-    statusLabel.Size = UDim2.new(0.86, 0, 0, 20)
-    statusLabel.Position = UDim2.new(0.07, 0, 0.53, 0)
+    statusLabel.Size = UDim2.new(0.88, 0, 0, 18)
+    statusLabel.Position = UDim2.new(0.06, 0, 0.53, 0)
     statusLabel.BackgroundTransparency = 1
     statusLabel.Text = "Trạng thái: Chờ xác thực..."
     statusLabel.TextColor3 = Color3.fromRGB(180, 180, 190)
     statusLabel.Font = Enum.Font.Gotham
-    statusLabel.TextSize = 12
+    statusLabel.TextSize = 11
     statusLabel.Parent = keyFrame
 
     local verifyBtn = Instance.new("TextButton")
-    verifyBtn.Size = UDim2.new(0.86, 0, 0, 36)
-    verifyBtn.Position = UDim2.new(0.07, 0, 0.70, 0)
+    verifyBtn.Size = UDim2.new(0.88, 0, 0, 36)
+    verifyBtn.Position = UDim2.new(0.06, 0, 0.69, 0)
     verifyBtn.BackgroundColor3 = Color3.fromRGB(235, 180, 45)
     verifyBtn.TextColor3 = Color3.fromRGB(20, 20, 25)
     verifyBtn.Text = "XÁC NHẬN KEY"
@@ -431,10 +537,11 @@ local function BuildHubUI()
     verifyBtn.Parent = keyFrame
     Instance.new("UICorner", verifyBtn).CornerRadius = UDim.new(0, 6)
 
-    -- Khung Menu chính
+    -- --- KHUNG MENU NGANG RỘNG (520 x 265) TỐI ƯU CHO ĐIỆN THOẠI ---
     local mainFrame = Instance.new("Frame")
-    mainFrame.Size = UDim2.new(0, 340, 0, 415)
-    mainFrame.Position = UDim2.new(0.03, 0, 0.2, 0)
+    mainFrame.Name = "MainLandscapeFrame"
+    mainFrame.Size = UDim2.new(0, 520, 0, 265)
+    mainFrame.Position = UDim2.new(0.5, -260, 0.5, -132)
     mainFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 26)
     mainFrame.Visible = false
     mainFrame.Parent = screenGui
@@ -443,74 +550,139 @@ local function BuildHubUI()
     ms.Color = Color3.fromRGB(235, 180, 45)
     ms.Thickness = 1.5
 
+    -- Thanh tiêu đề ngang
     local topBar = Instance.new("Frame")
-    topBar.Size = UDim2.new(1, 0, 0, 40)
+    topBar.Size = UDim2.new(1, 0, 0, 36)
     topBar.BackgroundColor3 = Color3.fromRGB(30, 30, 38)
     topBar.Parent = mainFrame
     Instance.new("UICorner", topBar).CornerRadius = UDim.new(0, 10)
 
     local hubTitle = Instance.new("TextLabel")
-    hubTitle.Size = UDim2.new(0.7, 0, 1, 0)
-    hubTitle.Position = UDim2.new(0.04, 0, 0, 0)
+    hubTitle.Size = UDim2.new(0.75, 0, 1, 0)
+    hubTitle.Position = UDim2.new(0.03, 0, 0, 0)
     hubTitle.BackgroundTransparency = 1
-    hubTitle.Text = "WUKONG HUB | King Legacy"
+    hubTitle.Text = "WUKONG HUB | King Legacy (Mobile Edition)"
     hubTitle.TextColor3 = Color3.fromRGB(235, 180, 45)
     hubTitle.TextXAlignment = Enum.TextXAlignment.Left
     hubTitle.Font = Enum.Font.GothamBold
-    hubTitle.TextSize = 14
+    hubTitle.TextSize = 13
     hubTitle.Parent = topBar
 
-    local minBtn = Instance.new("TextButton")
-    minBtn.Size = UDim2.new(0, 28, 0, 28)
-    minBtn.Position = UDim2.new(1, -66, 0.5, -14)
-    minBtn.BackgroundColor3 = Color3.fromRGB(50, 50, 62)
-    minBtn.Text = "-"
-    minBtn.TextColor3 = Color3.new(1, 1, 1)
-    minBtn.Font = Enum.Font.GothamBold
-    minBtn.Parent = topBar
-    Instance.new("UICorner", minBtn).CornerRadius = UDim.new(0, 6)
+    local hideBtn = Instance.new("TextButton")
+    hideBtn.Size = UDim2.new(0, 54, 0, 26)
+    hideBtn.Position = UDim2.new(1, -92, 0.5, -13)
+    hideBtn.BackgroundColor3 = Color3.fromRGB(52, 52, 66)
+    hideBtn.Text = "Ẩn"
+    hideBtn.TextColor3 = Color3.new(1, 1, 1)
+    hideBtn.Font = Enum.Font.GothamBold
+    hideBtn.TextSize = 12
+    hideBtn.Parent = topBar
+    Instance.new("UICorner", hideBtn).CornerRadius = UDim.new(0, 6)
 
     local closeBtn = Instance.new("TextButton")
-    closeBtn.Size = UDim2.new(0, 28, 0, 28)
-    closeBtn.Position = UDim2.new(1, -34, 0.5, -14)
+    closeBtn.Size = UDim2.new(0, 28, 0, 26)
+    closeBtn.Position = UDim2.new(1, -34, 0.5, -13)
     closeBtn.BackgroundColor3 = Color3.fromRGB(190, 55, 55)
     closeBtn.Text = "X"
     closeBtn.TextColor3 = Color3.new(1, 1, 1)
     closeBtn.Font = Enum.Font.GothamBold
+    closeBtn.TextSize = 12
     closeBtn.Parent = topBar
     Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 6)
 
     MakeDraggable(keyFrame, keyTitle)
     MakeDraggable(mainFrame, topBar)
 
-    local scroll = Instance.new("ScrollingFrame")
-    scroll.Size = UDim2.new(0.92, 0, 1, -52)
-    scroll.Position = UDim2.new(0.04, 0, 0, 46)
-    scroll.BackgroundTransparency = 1
-    scroll.ScrollBarThickness = 4
-    scroll.CanvasSize = UDim2.new(0, 0, 0, 465)
-    scroll.Parent = mainFrame
+    -- Cột Tab bên trái (122px)
+    local sidebar = Instance.new("Frame")
+    sidebar.Size = UDim2.new(0, 122, 1, -44)
+    sidebar.Position = UDim2.new(0, 8, 0, 40)
+    sidebar.BackgroundColor3 = Color3.fromRGB(26, 26, 34)
+    sidebar.Parent = mainFrame
+    Instance.new("UICorner", sidebar).CornerRadius = UDim.new(0, 8)
 
-    local layout = Instance.new("UIListLayout", scroll)
-    layout.Padding = UDim.new(0, 7)
+    local sideLayout = Instance.new("UIListLayout", sidebar)
+    sideLayout.Padding = UDim.new(0, 6)
+    sideLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
 
-    local function CreateToggle(labelText: string, flagKey: string, onTrigger: (() -> ())?)
+    local sidePad = Instance.new("UIPadding", sidebar)
+    sidePad.PaddingTop = UDim.new(0, 8)
+
+    -- Vùng nội dung bên phải (376px)
+    local contentHolder = Instance.new("Frame")
+    contentHolder.Size = UDim2.new(1, -142, 1, -44)
+    contentHolder.Position = UDim2.new(0, 136, 0, 40)
+    contentHolder.BackgroundTransparency = 1
+    contentHolder.Parent = mainFrame
+
+    local pages: { [string]: Frame } = {}
+    local tabButtons: { [string]: TextButton } = {}
+
+    local function SwitchTab(tabKey: string)
+        HubState.ActiveTab = tabKey
+        for k, page in pairs(pages) do
+            page.Visible = (k == tabKey)
+        end
+        for k, tBtn in pairs(tabButtons) do
+            if k == tabKey then
+                tBtn.BackgroundColor3 = Color3.fromRGB(235, 180, 45)
+                tBtn.TextColor3 = Color3.fromRGB(20, 20, 26)
+            else
+                tBtn.BackgroundColor3 = Color3.fromRGB(38, 38, 48)
+                tBtn.TextColor3 = Color3.fromRGB(225, 225, 235)
+            end
+        end
+    end
+
+    local function CreateTab(tabKey: string, title: string): Frame
+        local tBtn = Instance.new("TextButton")
+        tBtn.Size = UDim2.new(0.9, 0, 0, 38)
+        tBtn.BackgroundColor3 = Color3.fromRGB(38, 38, 48)
+        tBtn.TextColor3 = Color3.fromRGB(225, 225, 235)
+        tBtn.Font = Enum.Font.GothamBold
+        tBtn.TextSize = 12
+        tBtn.Text = title
+        tBtn.Parent = sidebar
+        Instance.new("UICorner", tBtn).CornerRadius = UDim.new(0, 6)
+        tabButtons[tabKey] = tBtn
+
+        local page = Instance.new("Frame")
+        page.Size = UDim2.new(1, 0, 1, 0)
+        page.BackgroundTransparency = 1
+        page.Visible = false
+        page.Parent = contentHolder
+        pages[tabKey] = page
+
+        tBtn.MouseButton1Click:Connect(function()
+            SwitchTab(tabKey)
+        end)
+
+        return page
+    end
+
+    local farmPage = CreateTab("Farm", "Farm & Đánh")
+    local statsPage = CreateTab("Stats", "Nâng 1 Stat")
+    local seaPage = CreateTab("Sea", "Dungeon & Sea")
+
+    -- Hàm tạo nút 2 cột gọn gàng cho giao diện ngang
+    local function CreateGridToggle(parent: Instance, labelText: string, flagKey: string, onTrigger: (() -> ())?)
         local btn = Instance.new("TextButton")
-        btn.Size = UDim2.new(1, -6, 0, 36)
+        btn.Size = UDim2.new(0.485, 0, 0, 40)
         btn.BackgroundColor3 = Color3.fromRGB(36, 36, 46)
         btn.TextColor3 = Color3.fromRGB(230, 230, 235)
         btn.Font = Enum.Font.GothamSemibold
-        btn.TextSize = 13
-        btn.Text = labelText .. " : [TẮT]"
-        btn.Parent = scroll
-        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+        btn.TextSize = 12
+        btn.TextWrapped = true
+        btn.Text = labelText .. "\n[TẮT]"
+        btn.Parent = parent
+        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 7)
 
         btn.MouseButton1Click:Connect(function()
             if onTrigger then
                 onTrigger()
-                btn.Text = labelText .. " : [ĐÃ KÍCH HOẠT]"
+                btn.Text = labelText .. "\n[ĐÃ KÍCH HOẠT]"
                 task.delay(1.2, function()
-                    if btn.Parent then btn.Text = labelText .. " : [SẴN SÀNG]" end
+                    if btn.Parent then btn.Text = labelText .. "\n[SẴN SÀNG]" end
                 end)
                 return
             end
@@ -518,61 +690,211 @@ local function BuildHubUI()
             local newState = not HubState.Flags[flagKey]
             HubState.Flags[flagKey] = newState
             if newState then
-                btn.BackgroundColor3 = Color3.fromRGB(215, 155, 30)
+                btn.BackgroundColor3 = Color3.fromRGB(220, 165, 35)
                 btn.TextColor3 = Color3.fromRGB(18, 18, 22)
-                btn.Text = labelText .. " : [BẬT]"
+                btn.Text = labelText .. "\n[BẬT]"
             else
                 btn.BackgroundColor3 = Color3.fromRGB(36, 36, 46)
                 btn.TextColor3 = Color3.fromRGB(230, 230, 235)
-                btn.Text = labelText .. " : [TẮT]"
+                btn.Text = labelText .. "\n[TẮT]"
             end
         end)
     end
 
-    CreateToggle("1. Auto Farm Level", "AutoFarmLevel")
-    CreateToggle("2. Double Hit / Attack", "DoubleHit")
-    CreateToggle("3. Auto Dungeon", "AutoDungeon")
-    CreateToggle("4. Auto Events", "AutoEvents")
-    CreateToggle("5. Auto Boss Farming", "AutoBoss")
-    CreateToggle("6. Auto Skills (Z/X/C/V/B)", "AutoSkills")
-    CreateToggle("7. Auto Add All (Stats)", "AutoStats")
+    -- --- TAB 1: FARM & ĐÁNH (Lưới 2 cột tối ưu ngón tay cái) ---
+    local farmGrid = Instance.new("UIGridLayout", farmPage)
+    farmGrid.CellSize = UDim2.new(0.485, 0, 0, 46)
+    farmGrid.CellPadding = UDim2.new(0.03, 0, 0, 8)
 
-    local statCycleBtn = Instance.new("TextButton")
-    statCycleBtn.Size = UDim2.new(1, -6, 0, 32)
-    statCycleBtn.BackgroundColor3 = Color3.fromRGB(48, 48, 62)
-    statCycleBtn.TextColor3 = Color3.fromRGB(235, 180, 45)
-    statCycleBtn.Font = Enum.Font.Gotham
-    statCycleBtn.TextSize = 12
-    statCycleBtn.Text = "Chỉ số ưu tiên: " .. HubConfig.StatList[HubState.SelectedStatIndex] .. " (Bấm để đổi)"
-    statCycleBtn.Parent = scroll
-    Instance.new("UICorner", statCycleBtn).CornerRadius = UDim.new(0, 6)
+    CreateGridToggle(farmPage, "Auto Farm Level", "AutoFarmLevel")
+    CreateGridToggle(farmPage, "Double Hit (M1 x2)", "DoubleHit")
+    CreateGridToggle(farmPage, "Auto Boss Farm", "AutoBoss")
+    CreateGridToggle(farmPage, "Auto Skills (Z-B)", "AutoSkills")
 
-    statCycleBtn.MouseButton1Click:Connect(function()
-        HubState.SelectedStatIndex = (HubState.SelectedStatIndex % #HubConfig.StatList) + 1
-        statCycleBtn.Text = "Chỉ số ưu tiên: " .. HubConfig.StatList[HubState.SelectedStatIndex] .. " (Bấm để đổi)"
+    -- Nút chọn chế độ vũ khí (hỗ trợ Fruit Dragon / Sword / Melee)
+    local weaponModeBtn = Instance.new("TextButton")
+    weaponModeBtn.BackgroundColor3 = Color3.fromRGB(48, 52, 68)
+    weaponModeBtn.TextColor3 = Color3.fromRGB(235, 180, 45)
+    weaponModeBtn.Font = Enum.Font.GothamBold
+    weaponModeBtn.TextSize = 12
+    weaponModeBtn.TextWrapped = true
+    weaponModeBtn.Text = "Vũ khí: " .. HubConfig.WeaponModes[HubState.WeaponModeIndex] .. "\n(Bấm để đổi)"
+    weaponModeBtn.Parent = farmPage
+    Instance.new("UICorner", weaponModeBtn).CornerRadius = UDim.new(0, 7)
+
+    weaponModeBtn.MouseButton1Click:Connect(function()
+        HubState.WeaponModeIndex = (HubState.WeaponModeIndex % #HubConfig.WeaponModes) + 1
+        weaponModeBtn.Text = "Vũ khí: " .. HubConfig.WeaponModes[HubState.WeaponModeIndex] .. "\n(Bấm để đổi)"
     end)
 
-    CreateToggle("8. Unlock Sea", "UnlockSea", TriggerUnlockSea)
-    CreateToggle("9. Sea Beast Race", "SeaBeastRace")
+    -- --- TAB 2: NÂNG STAT VÀO 1 CHỈ SỐ CỤ THỂ ---
+    local statHeader = Instance.new("TextLabel")
+    statHeader.Size = UDim2.new(1, 0, 0, 26)
+    statHeader.BackgroundTransparency = 1
+    statHeader.TextColor3 = Color3.fromRGB(235, 180, 45)
+    statHeader.Font = Enum.Font.GothamBold
+    statHeader.TextSize = 12
+    statHeader.TextXAlignment = Enum.TextXAlignment.Left
+    statHeader.Text = "Chọn 1 chỉ số duy nhất để cộng điểm:"
+    statHeader.Parent = statsPage
 
+    -- Hàng 4 nút chọn 1 trong 4 chỉ số (Melee | Defense | Sword | Fruit)
+    local statChoiceRow = Instance.new("Frame")
+    statChoiceRow.Size = UDim2.new(1, 0, 0, 42)
+    statChoiceRow.Position = UDim2.new(0, 0, 0, 30)
+    statChoiceRow.BackgroundTransparency = 1
+    statChoiceRow.Parent = statsPage
+
+    local choiceLayout = Instance.new("UIListLayout", statChoiceRow)
+    choiceLayout.FillDirection = Enum.FillDirection.Horizontal
+    choiceLayout.Padding = UDim.new(0, 6)
+
+    local statChoiceButtons: { [string]: TextButton } = {}
+    local autoSingleStatBtn: TextButton
+    local dumpAllStatBtn: TextButton
+
+    local function RefreshStatSelectionUI()
+        for _, sName in ipairs(HubConfig.StatList) do
+            local b = statChoiceButtons[sName]
+            if b then
+                if HubState.SelectedStat == sName then
+                    b.BackgroundColor3 = Color3.fromRGB(235, 180, 45)
+                    b.TextColor3 = Color3.fromRGB(18, 18, 22)
+                else
+                    b.BackgroundColor3 = Color3.fromRGB(38, 38, 48)
+                    b.TextColor3 = Color3.fromRGB(230, 230, 235)
+                end
+            end
+        end
+        if autoSingleStatBtn then
+            local stateText = if HubState.Flags.AutoStats then "[BẬT]" else "[TẮT]"
+            autoSingleStatBtn.Text = "Auto Nâng Vào " .. HubState.SelectedStat .. " : " .. stateText
+        end
+        if dumpAllStatBtn then
+            dumpAllStatBtn.Text = "Dồn Toàn Bộ Điểm Vào " .. HubState.SelectedStat
+        end
+    end
+
+    for _, statName in ipairs(HubConfig.StatList) do
+        local sBtn = Instance.new("TextButton")
+        sBtn.Size = UDim2.new(0.235, 0, 1, 0)
+        sBtn.Font = Enum.Font.GothamBold
+        sBtn.TextSize = 12
+        sBtn.Text = statName
+        sBtn.Parent = statChoiceRow
+        Instance.new("UICorner", sBtn).CornerRadius = UDim.new(0, 6)
+        statChoiceButtons[statName] = sBtn
+
+        sBtn.MouseButton1Click:Connect(function()
+            HubState.SelectedStat = statName
+            RefreshStatSelectionUI()
+        end)
+    end
+
+    -- Hiển thị thông số điểm hiện tại theo thời gian thực
+    local statLiveInfo = Instance.new("TextLabel")
+    statLiveInfo.Size = UDim2.new(1, 0, 0, 24)
+    statLiveInfo.Position = UDim2.new(0, 0, 0, 78)
+    statLiveInfo.BackgroundTransparency = 1
+    statLiveInfo.TextColor3 = Color3.fromRGB(160, 220, 175)
+    statLiveInfo.Font = Enum.Font.Gotham
+    statLiveInfo.TextSize = 12
+    statLiveInfo.TextXAlignment = Enum.TextXAlignment.Left
+    statLiveInfo.Text = "Điểm chưa cộng: 0 | Đang chọn: Fruit"
+    statLiveInfo.Parent = statsPage
+
+    -- Nút bật/tắt tự động nâng vào đúng 1 chỉ số đã chọn
+    autoSingleStatBtn = Instance.new("TextButton")
+    autoSingleStatBtn.Size = UDim2.new(1, 0, 0, 42)
+    autoSingleStatBtn.Position = UDim2.new(0, 0, 0, 108)
+    autoSingleStatBtn.BackgroundColor3 = Color3.fromRGB(36, 36, 46)
+    autoSingleStatBtn.TextColor3 = Color3.fromRGB(230, 230, 235)
+    autoSingleStatBtn.Font = Enum.Font.GothamBold
+    autoSingleStatBtn.TextSize = 13
+    autoSingleStatBtn.Parent = statsPage
+    Instance.new("UICorner", autoSingleStatBtn).CornerRadius = UDim.new(0, 7)
+
+    autoSingleStatBtn.MouseButton1Click:Connect(function()
+        HubState.Flags.AutoStats = not HubState.Flags.AutoStats
+        if HubState.Flags.AutoStats then
+            autoSingleStatBtn.BackgroundColor3 = Color3.fromRGB(220, 165, 35)
+            autoSingleStatBtn.TextColor3 = Color3.fromRGB(18, 18, 22)
+        else
+            autoSingleStatBtn.BackgroundColor3 = Color3.fromRGB(36, 36, 46)
+            autoSingleStatBtn.TextColor3 = Color3.fromRGB(230, 230, 235)
+        end
+        RefreshStatSelectionUI()
+    end)
+
+    -- Nút bấm 1 chạm dồn toàn bộ điểm hiện có vào chỉ số đó
+    dumpAllStatBtn = Instance.new("TextButton")
+    dumpAllStatBtn.Size = UDim2.new(1, 0, 0, 40)
+    dumpAllStatBtn.Position = UDim2.new(0, 0, 0, 158)
+    dumpAllStatBtn.BackgroundColor3 = Color3.fromRGB(52, 85, 130)
+    dumpAllStatBtn.TextColor3 = Color3.new(1, 1, 1)
+    dumpAllStatBtn.Font = Enum.Font.GothamBold
+    dumpAllStatBtn.TextSize = 13
+    dumpAllStatBtn.Parent = statsPage
+    Instance.new("UICorner", dumpAllStatBtn).CornerRadius = UDim.new(0, 7)
+
+    dumpAllStatBtn.MouseButton1Click:Connect(function()
+        local pStats = LocalPlayer:FindFirstChild("PlayerStats")
+        local points = pStats and pStats:FindFirstChild("Points") :: IntValue?
+        if points and points.Value > 0 then
+            AllocatePointsToSelectedStat(points.Value)
+        end
+    end)
+
+    RefreshStatSelectionUI()
+
+    -- Cập nhật hiển thị điểm stat trực tiếp trên UI
+    table.insert(HubState.Connections, RunService.RenderStepped:Connect(function()
+        if not statsPage.Visible then return end
+        local pStats = LocalPlayer:FindFirstChild("PlayerStats")
+        if pStats then
+            local pts = pStats:FindFirstChild("Points") :: IntValue?
+            local curStat = pStats:FindFirstChild(HubState.SelectedStat) :: IntValue?
+            local ptsVal = if pts then pts.Value else 0
+            local statVal = if curStat then curStat.Value else 1
+            statLiveInfo.Text = string.format("Điểm khả dụng: %d  |  %s hiện tại: %d", ptsVal, HubState.SelectedStat, statVal)
+        end
+    end))
+
+    -- --- TAB 3: DUNGEON & SEA (Lưới 2 cột) ---
+    local seaGrid = Instance.new("UIGridLayout", seaPage)
+    seaGrid.CellSize = UDim2.new(0.485, 0, 0, 46)
+    seaGrid.CellPadding = UDim2.new(0.03, 0, 0, 8)
+
+    CreateGridToggle(seaPage, "Auto Dungeon", "AutoDungeon")
+    CreateGridToggle(seaPage, "Auto Events", "AutoEvents")
+    CreateGridToggle(seaPage, "Sea Beast Race", "SeaBeastRace")
+    CreateGridToggle(seaPage, "Unlock Sea", "UnlockSea", TriggerUnlockSea)
+
+    -- --- XỬ LÝ XÁC THỰC KEY & ẨN/HIỆN MENU TRÊN ĐIỆN THOẠI ---
     verifyBtn.MouseButton1Click:Connect(function()
         if keyInput.Text == HubConfig.ValidKey then
             HubState.Unlocked = true
             statusLabel.TextColor3 = Color3.fromRGB(80, 220, 120)
             statusLabel.Text = "Xác thực thành công!"
-            task.wait(0.35)
+            task.wait(0.3)
             keyFrame.Visible = false
             mainFrame.Visible = true
+            mobileTogglePill.Visible = true
+            SwitchTab("Farm")
         else
             statusLabel.TextColor3 = Color3.fromRGB(235, 80, 80)
             statusLabel.Text = "Sai Key! Nhập: WUKONG-2026-KL"
         end
     end)
 
-    minBtn.MouseButton1Click:Connect(function()
-        HubState.Minimized = not HubState.Minimized
-        scroll.Visible = not HubState.Minimized
-        mainFrame.Size = if HubState.Minimized then UDim2.new(0, 340, 0, 40) else UDim2.new(0, 340, 0, 415)
+    hideBtn.MouseButton1Click:Connect(function()
+        HubState.MenuVisible = false
+        mainFrame.Visible = false
+    end)
+
+    mobileTogglePill.MouseButton1Click:Connect(function()
+        HubState.MenuVisible = not HubState.MenuVisible
+        mainFrame.Visible = HubState.MenuVisible
     end)
 
     closeBtn.MouseButton1Click:Connect(function()
